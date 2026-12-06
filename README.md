@@ -81,7 +81,8 @@ then `npm run tauri build -- --no-bundle`) runs the same engine. The release pac
 
 This repository started as an import of [xc2-ns2-recomp](https://github.com/weile10000/xc2-ns2-recomp) with its
 full history; XC:DE S2E shares its system modules with XC2 S2E byte for byte ([docs/TARGET.md](docs/TARGET.md)).
-That project's README is kept as [README.xc2.md](README.xc2.md).
+That project's README is kept as [README.xc2.md](README.xc2.md). This fork tracks upstream updates across related
+projects; see [docs/UPSTREAMS.md](docs/UPSTREAMS.md).
 
 ## Credits
 

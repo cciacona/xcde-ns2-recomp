@@ -1,0 +1,20 @@
+name: upstream-watch
+
+on:
+  schedule:
+    - cron: '0 9 * * 1'
+  workflow_dispatch:
+
+jobs:
+  check-upstreams:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Initialize upstream remotes and check for updates
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          python3 tools/setup/sync_upstreams.py --init-remotes --fetch --status >> "$GITHUB_STEP_SUMMARY"
+          python3 tools/setup/sync_upstreams.py --no-fetch --no-release-check --status

@@ -1,0 +1,66 @@
+{
+  "$schema_note": "Tracks upstream repositories and pinned NVN-HLE releases for this personal xcde-ns2-recomp fork.",
+  "fork": "cciacona/xcde-ns2-recomp",
+  "nvnhle": {
+    "version": "0.5.1",
+    "release_repo": "Duck912/kar-ns2-recomp",
+    "tag": "nvnhle-0.5.1",
+    "asset": "n2den-nvnhle-0.5.1-windows-x64.zip"
+  },
+  "upstreams": [
+    {
+      "name": "upstream",
+      "repo": "Duck912/xcde-ns2-recomp",
+      "url": "https://github.com/Duck912/xcde-ns2-recomp.git",
+      "branch": "main",
+      "no_tags": false,
+      "role": "Primary upstream for XC:DE Switch 2 recompilation",
+      "synced_commit": "63afb42235dfdf97eaa6dea01046b469712804d8",
+      "paths": []
+    },
+    {
+      "name": "kar-upstream",
+      "repo": "Duck912/kar-ns2-recomp",
+      "url": "https://github.com/Duck912/kar-ns2-recomp.git",
+      "branch": "main",
+      "no_tags": true,
+      "role": "Sibling Duck912 NVN-HLE recomp (shared runtime, launcher, setup, and NVN-HLE releases)",
+      "synced_commit": "e5215964e6aaff09b22609deef8e8641ecc08d94",
+      "paths": []
+    },
+    {
+      "name": "xc2-upstream",
+      "repo": "weile10000/xc2-ns2-recomp",
+      "url": "https://github.com/weile10000/xc2-ns2-recomp.git",
+      "branch": "main",
+      "no_tags": true,
+      "role": "Base fefw-recomp runtime, memory/media/input fixes, setup/build tooling, and CI",
+      "synced_commit": "8f83def559bb3cd754e2225e257e8807b867651b",
+      "paths": []
+    },
+    {
+      "name": "duck-xc2-upstream",
+      "repo": "Duck912/xc2-ns2-recomp",
+      "url": "https://github.com/Duck912/xc2-ns2-recomp.git",
+      "branch": "main",
+      "no_tags": true,
+      "role": "Sibling Duck912 XC2 NVN-HLE recomp (shared NVN-HLE adapter and launcher fixes)",
+      "synced_commit": "205e3a859ee601f9fed0341db91df8ed22363ce0",
+      "paths": []
+    },
+    {
+      "name": "n2den-upstream",
+      "repo": "Duck912/n2den",
+      "url": "https://github.com/Duck912/n2den.git",
+      "branch": "main",
+      "no_tags": true,
+      "role": "Source repository for NVN-HLE (renderer and embed API)",
+      "synced_commit": "4b2fc5f2d942f40545003f56103a5087480f862c",
+      "paths": [
+        "src/core/hle/nvn",
+        "src/video_core/nvn",
+        "src/video_core/renderer_vulkan/nvn"
+      ]
+    }
+  ]
+}

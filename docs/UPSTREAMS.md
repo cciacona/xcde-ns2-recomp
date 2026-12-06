@@ -1,0 +1,54 @@
+# Upstream Tracking (Personal Fork)
+
+This repository (`cciacona/xcde-ns2-recomp`) is a personal fork of
+[Duck912/xcde-ns2-recomp](https://github.com/Duck912/xcde-ns2-recomp). Because XC:DE's upstream repository is
+currently idle while sibling projects continue fixing shared runtime, launcher, setup, and NVN-HLE bugs, this fork
+tracks all five related upstreams and pulls verified updates cleanly into `main`.
+
+## Tracked Upstreams
+
+Defined in [config/upstreams.json](../config/upstreams.json):
+
+| Remote | Repository | Purpose |
+|---|---|---|
+| `upstream` | `Duck912/xcde-ns2-recomp` | Primary XC:DE Switch 2 recompilation upstream |
+| `kar-upstream` | `Duck912/kar-ns2-recomp` | Sibling NVN-HLE recomp (shared runtime, launcher, setup, and `nvnhle-*` binary releases) |
+| `xc2-upstream` | `weile10000/xc2-ns2-recomp` | Base `fefw-recomp` runtime, memory/media/input fixes, setup/build tooling, and CI |
+| `duck-xc2-upstream` | `Duck912/xc2-ns2-recomp` | Sibling Duck912 XC2 NVN-HLE recomp |
+| `n2den-upstream` | `Duck912/n2den` | Source repository of NVN-HLE (`src/core/hle/nvn`, `src/video_core/nvn`, `src/video_core/renderer_vulkan/nvn`) |
+
+## Workflow
+
+Initialize git remotes on a fresh clone (uses `--no-tags` on non-primary upstreams):
+
+```powershell
+python tools/setup/sync_upstreams.py --init-remotes
+```
+
+Fetch all tracked upstreams and inspect new commits + newer `nvnhle-*` releases:
+
+```powershell
+python tools/setup/sync_upstreams.py --fetch --status
+```
+
+After reviewing and cherry-picking/porting commits from a remote, record the new baseline commit in
+[config/upstreams.json](../config/upstreams.json):
+
+```powershell
+python tools/setup/sync_upstreams.py --mark <remote-name>
+```
+
+A scheduled GitHub Actions workflow ([`.github/workflows/upstream-watch.yml`](../.github/workflows/upstream-watch.yml))
+also runs weekly (and on manual dispatch) to post an upstream status summary without modifying `main`.
+
+## Porting Policy
+
+- **Only port shared, non-game-specific fixes** (runtime memory/kernel/media/input fixes, setup/launcher fixes,
+  NVN-HLE adapter updates, CI improvements).
+- **Skip XC2-specific or KAR-specific features** (e.g. XC2 3D navigation ribbon, party voice subtitle overlay,
+  QTE ring smoothing, XC2/KAR game hooks, or `fefw`-only NVN replay changes that do not run under NVN-HLE).
+- Every change under `third_party/fefw-recomp/` must be recorded in
+  [third_party/fefw-recomp/MODIFICATIONS.md](../third_party/fefw-recomp/MODIFICATIONS.md).
+- Run `python tools/ci/check_invariants.py`, `python tools/ci/check_links.py`, `python tools/ci/config_table.py --check`,
+  `python tools/ci/check_play_settings.py`, and `python -m unittest discover -s tools/tests -p "test_*.py" -v`
+  before pushing.
