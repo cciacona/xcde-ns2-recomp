@@ -2,10 +2,10 @@
   "$schema_note": "Tracks upstream repositories and pinned NVN-HLE releases for this personal xcde-ns2-recomp fork.",
   "fork": "cciacona/xcde-ns2-recomp",
   "nvnhle": {
-    "version": "0.5.1",
+    "version": "0.5.2",
     "release_repo": "Duck912/kar-ns2-recomp",
-    "tag": "nvnhle-0.5.1",
-    "asset": "n2den-nvnhle-0.5.1-windows-x64.zip"
+    "tag": "nvnhle-0.5.2",
+    "asset": "n2den-nvnhle-0.5.2-windows-x64.zip"
   },
   "upstreams": [
     {
