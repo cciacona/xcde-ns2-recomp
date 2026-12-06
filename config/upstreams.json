@@ -25,7 +25,7 @@
       "branch": "main",
       "no_tags": true,
       "role": "Sibling Duck912 NVN-HLE recomp (shared runtime, launcher, setup, and NVN-HLE releases)",
-      "synced_commit": "e5215964e6aaff09b22609deef8e8641ecc08d94",
+      "synced_commit": "237ae40d1904eee83b503a37dad816c63ee6ab98",
       "paths": []
     },
     {
@@ -35,7 +35,7 @@
       "branch": "main",
       "no_tags": true,
       "role": "Base fefw-recomp runtime, memory/media/input fixes, setup/build tooling, and CI",
-      "synced_commit": "8f83def559bb3cd754e2225e257e8807b867651b",
+      "synced_commit": "b67ead4930dd6d8f09180c022700f8909ad0d6c7",
       "paths": []
     },
     {
