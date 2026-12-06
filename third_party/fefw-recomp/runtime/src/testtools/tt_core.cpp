@@ -455,22 +455,27 @@ bool init() {
 
 void shutdown() {
     State& s = S();
-    std::lock_guard<std::recursive_mutex> lk(s.mu);
-    if (!s.on) return;
-    s.stop_wall = true;
-    if (s.wall_thread.joinable()) s.wall_thread.join();
-    detail::svc_every.store(0);
-    release_held_keys(s);
-    if (!s.finished) {
-        s.finished = true;
-        s.exit_code = 0;
-        s.verdict = s.script_mode ? "error" : "pass";
-        write_result(s, s.script_mode ? 6 : 0, s.verdict.c_str(), s.script_mode ? "the process ended before the script finished" : "");
-        s.exit_code = s.script_mode ? 6 : 0;
+    bool stop_watchdog = false;
+    {
+        std::lock_guard<std::recursive_mutex> lk(s.mu);
+        if (!s.on) return;
+        stop_watchdog = s.script_mode && s.freeze_exit;
+        s.stop_wall = true;
+        if (s.wall_thread.joinable()) s.wall_thread.join();
+        detail::svc_every.store(0);
+        release_held_keys(s);
+        if (!s.finished) {
+            s.finished = true;
+            s.exit_code = 0;
+            s.verdict = s.script_mode ? "error" : "pass";
+            write_result(s, s.script_mode ? 6 : 0, s.verdict.c_str(), s.script_mode ? "the process ended before the script finished" : "");
+            s.exit_code = s.script_mode ? 6 : 0;
+        }
+        flush_files(s);
+        if (s.trace) { std::fclose(s.trace); s.trace = nullptr; }
+        s.on = false;
     }
-    flush_files(s);
-    if (s.trace) { std::fclose(s.trace); s.trace = nullptr; }
-    s.on = false;
+    if (stop_watchdog) watchdog_stop();
 }
 
 bool enabled() { return S().on; }

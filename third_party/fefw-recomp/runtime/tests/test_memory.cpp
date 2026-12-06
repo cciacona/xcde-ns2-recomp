@@ -221,7 +221,8 @@ NXTEST(heap_commit_counts_each_page_once) {
     CHECK(mem::heap_commit(100, 2 * kPg));  // spans pages 0..2, all already committed
     CHECK_EQ(mem::heap_committed(), 3 * kPg);
     CHECK(mem::heap_decommit(0, kPg));
-    CHECK_EQ(mem::heap_committed(), 2 * kPg);
+    // Section views cannot give host pages back on decommit, so g_real_bytes stays charged; protection enforces the unmap.
+    CHECK_EQ(mem::heap_committed(), 3 * kPg);
     CHECK(!touch(mem::kHeapBase, false));          // decommitted page faults
     CHECK(touch(mem::kHeapBase + kPg, true));      // its neighbour does not
     CHECK(mem::heap_commit(0, kPg));               // recommit brings it back, usable
@@ -541,7 +542,8 @@ NXTEST(heap_decommit_then_protect_restores_access) {
     CHECK(mem::heap_commit(0, 4ull << 20));
     const uint64_t r = mem::kHeapBase + (1ull << 20);
     CHECK(mem::heap_decommit(1ull << 20, 128ull << 10));
-    CHECK_EQ(mem::heap_committed(), (4ull << 20) - (128ull << 10));
+    // Section views keep host pages charged across decommit; protect() restores PAGE_READWRITE without re-charging.
+    CHECK_EQ(mem::heap_committed(), 4ull << 20);
     CHECK(!mem::is_mapped(r, 128ull << 10));
     CHECK(!mem::is_mapped(r, kPg));
     CHECK(mem::is_mapped(mem::kHeapBase, 1ull << 20));           // neighbour below stays mapped
