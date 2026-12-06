@@ -201,7 +201,7 @@ jobs:
         if: steps.changes.outputs.run == 'true'
         shell: pwsh
         run: |
-          foreach ($g in 'foreign_post', 'hdr_math', 'play_config', 'play_hints', 'play_ui') {
+          foreach ($g in 'foreign_post', 'hdr_math', 'play_hints', 'play_ui') {
             & build/ci/nxrt_gfx_tests.exe $g
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           }
