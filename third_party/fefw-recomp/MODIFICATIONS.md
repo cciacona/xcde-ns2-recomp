@@ -21,6 +21,9 @@ This directory is a **modified fork** of `Goldoire/fefw-recomp` (the original Gi
 
 | `file` | date | change |
 |---|---|---|
+| `runtime/include/nxrt/memory.h`, `runtime/src/mem/memory.cpp` | 2026-12-06 | add `mem::is_mapped_fast` to avoid `VirtualQuery` in hot kernel/non-heap checks (ported from `kar-ns2-recomp` `0442d7c`) |
+| `runtime/src/kernel/svc_memory.cpp` | 2026-12-06 | add `[memory] vamm_ww_runs` (`WwRun` per-stretch `MEM_WRITE_WATCH` reservations) and fix `svc_memory_reset_for_tests()` cleanup (ported from `kar-ns2-recomp` `0442d7c`) |
+| `runtime/src/gfx/overlay.cpp`, `runtime/src/gfx/play/play_ui.cpp` | 2026-12-06 | expose AMD FSR 3.1 (`fsr3`) in F1 Graphics and overlay; disable DLSS model card when not using Console/DLSS (ported from `kar-ns2-recomp` `465ec4d1`) |
 | `runtime/include/nxrt/play.h` | 2026-11-26 | new `play::publish_raw_left_stick()` / `publish_raw_right_stick()` for the F1 calibration readout; new `play::binding_output()` (the binding engine's Switch output for a game whose own input source replaces PlaySource, which xc2_boot's LiveInput does on purpose) and `play::set_external_mouse_capture()` |
 | `runtime/src/gfx/play/play.cpp` | 2026-11-26 | publish the calibrated centre and the raw left stick; implement both; while an external source owns the pointer, play mode stops capturing/releasing the mouse and leaves the deltas to it; publish `[mouse] stick_scale` live for that source |
 | `runtime/src/gfx/play/play_types.h` | 2026-11-26 | `PadSettings::ls_center_x/y` and `rs_center_x/y` (stick calibration, issue #76); `MouseSettings::stick_scale`: mouse counts for a fully deflected right stick (the keyboard/mouse camera gain) |

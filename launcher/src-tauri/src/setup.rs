@@ -236,6 +236,13 @@ pub struct Shared {
     pub log: Mutex<VecDeque<String>>,
     pub cancel: AtomicBool,
     pub pid: AtomicU32,
+    /// when the current (or last) setup run started and finished, seconds since 1970 (0 = not yet): the page's clock
+    pub started_at: std::sync::atomic::AtomicU64,
+    pub finished_at: std::sync::atomic::AtomicU64,
+}
+
+pub fn unix_now() -> u64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
 }
 
 const LOG_LINES: usize = 600;
@@ -1013,6 +1020,8 @@ fn run_steps_legacy(r: &Runner, p: &Paths, jobs: usize) -> Result<bool, String> 
 pub fn run(shared: &Arc<Shared>, p: &Paths, jobs: usize, emit: &(dyn Fn(Progress) + Sync), emit_log: &(dyn Fn(Vec<String>) + Sync)) -> Progress {
     let _ = fs::create_dir_all(p.repo.join("work"));
     let file = fs::OpenOptions::new().create(true).append(true).open(p.log()).ok();
+    shared.started_at.store(unix_now(), Ordering::SeqCst);
+    shared.finished_at.store(0, Ordering::SeqCst);
     let r = Runner { shared, emit, emit_log, log_file: Mutex::new(file), log_path: p.log() };
     r.log(vec![format!("--- setup: dump exefs {}, romfs {}", crate::dump::fwd(&p.exefs), crate::dump::fwd(&p.romfs))]);
     let end = match run_steps(&r, p, jobs) {
@@ -1023,6 +1032,7 @@ pub fn run(shared: &Arc<Shared>, p: &Paths, jobs: usize, emit: &(dyn Fn(Progress
             Progress { state: "error".into(), message: e, ..Default::default() }
         }
     };
+    shared.finished_at.store(unix_now(), Ordering::SeqCst);
     *shared.progress.lock().unwrap() = end.clone();
     end
 }

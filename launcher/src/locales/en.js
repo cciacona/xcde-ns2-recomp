@@ -64,6 +64,7 @@ export const en = {
     'wiz.opt.up.text': 'What draws the output of the game\'s own upscaling.',
     'wiz.opt.up.console': 'Console (the game\'s own DLSS)',
     'wiz.opt.up.dlss': 'DLSS (replaces every upscaler)',
+    'wiz.opt.up.fsr3': 'AMD FSR 3.1 (any GPU)',
     'wiz.opt.up.fsr1': 'AMD FSR 1',
     'wiz.opt.up.off': 'Off (bilinear)',
     'wiz.opt.model.title': 'DLSS model',
@@ -79,6 +80,8 @@ export const en = {
     'wiz.opt.build': 'Build',
     'wiz.build.title': 'Building your game',
     'wiz.build.lead': 'This takes about 5 to 10 minutes. You can leave this window open in the background.',
+    'wiz.build.elapsed': 'Elapsed {time}',
+    'wiz.build.took': 'Took {time}',
     'wiz.build.done': 'Your game is ready',
     'wiz.build.doneText': 'Built on this PC from your own copy.',
     'wiz.build.failed': 'The build stopped',
@@ -297,9 +300,10 @@ export const en = {
 
     // sections
     'settings.nhUpscaler.label': 'Upscaler',
-    'settings.nhUpscaler.hint': 'What draws the output of the game\'s own upscaling. Console: the game\'s DLSS calls run on real NVIDIA DLSS (recommended; needs the Streamline files, FSR 1 otherwise). DLSS: also replaces the game\'s other upscalers. Applies at the next start.',
+    'settings.nhUpscaler.hint': 'What draws the output of the game\'s own upscaling. Console: the game\'s DLSS calls run on real NVIDIA DLSS (recommended; needs an RTX GPU and the Streamline files, AMD FSR 3.1 stands in otherwise). DLSS: also replaces the game\'s other upscalers. FSR 3.1: AMD\'s temporal upscaler in place of DLSS on any GPU, no extra files. Applies at the next start.',
     'settings.nhUpscaler.console': 'Console (the game\'s own DLSS)',
     'settings.nhUpscaler.dlss': 'DLSS (replaces every upscaler)',
+    'settings.nhUpscaler.fsr3': 'AMD FSR 3.1 (any GPU; for AMD / Intel)',
     'settings.nhUpscaler.fsr1': 'AMD FSR 1',
     'settings.nhUpscaler.off': 'Off (bilinear)',
     'settings.nhModel.label': 'DLSS model',

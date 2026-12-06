@@ -41,9 +41,9 @@ EXE = "xcde.exe"
 
 # The prebuilt NVN-HLE library this checkout links against (docs/RELEASE-PLAN.md). XCDE_NVNHLE_DIST (a folder with
 # lib/n2den_nvnhle_bundle.lib and include/nvnhle/embed.h) wins over the download, for a library built locally.
-NVNHLE_VERSION = "0.5.1"                # fixed: later NVN-HLE builds keep 0.5.1 and replace the zip; only the SHA-256 changes
-NVNHLE_URL = "https://github.com/Duck912/kar-ns2-recomp/releases/download/nvnhle-0.5.1/n2den-nvnhle-0.5.1-windows-x64.zip"
-NVNHLE_SHA256 = "c18c37c9f1c6315010a9a08e3c841db66ab7ab345ffc740f836442a13d0030bd"
+NVNHLE_VERSION = "0.5.2"                # 0.5.1 plus Kirby's red shadow and menu label fixes (includes FSR 3.1)
+NVNHLE_URL = "https://github.com/Duck912/kar-ns2-recomp/releases/download/nvnhle-0.5.2/n2den-nvnhle-0.5.2-windows-x64.zip"
+NVNHLE_SHA256 = "43fcde06b26092374bb65e71b0a8b4f1e923e14e41441d733042bad1335545ed"
 
 # The compiler a release package recompiles the dump with. Not shipped in the package (it would be 360 of its 420 MB):
 # the first setup downloads it from ziglang.org and checks it against the SHA-256 ziglang.org publishes.
@@ -93,6 +93,11 @@ GAME_ENV.update({
     #   picture). NVIDIA only: NVN-HLE ignores it on other GPUs.
     "EDEN_NX2_NVN_HMMA_DIRECT": "1",
     "EDEN_NX2_NVN_HMMA_INLINE": "1",
+    # Pool copies in GPU memory: draws stop reading game memory over PCIe. The embed tracks the game's CPU writes with
+    # GetWriteWatch, and one reservation per MapPhysicalMemory stretch keeps that to one call per stretch instead of
+    # one per 64 KiB granule.
+    "EDEN_NX2_EMBED_WRITE_WATCH": "1",
+    "NXRT_MEMORY_VAMM_WW_RUNS": "1",
 })
 
 
@@ -138,8 +143,7 @@ def nvnhle_current(dist):
 def step_nvnhle(r, repo):
     started = r.step("nvnhle")
     dist = nvnhle_dist(repo)
-    # Kirby's KAR_NVNHLE_DIST too: an explicitly chosen folder is reported, never renamed aside.
-    overridden = any(os.environ.get(v, "") for v in ("XCDE_NVNHLE_DIST", "XC2_NVNHLE_DIST", "KAR_NVNHLE_DIST"))
+    overridden = any(os.environ.get(v, "") for v in ("XCDE_NVNHLE_DIST", "XC2_NVNHLE_DIST"))
     if nvnhle_current(dist):
         return r.end_step("nvnhle", started, True, "NVN-HLE library in %s" % dist)
     if nvnhle_ok(dist):
@@ -167,14 +171,16 @@ def step_nvnhle(r, repo):
     zpath = work / "nvnhle.zip"
     r.log("  downloading NVN-HLE %s" % NVNHLE_VERSION)
     try:
-        urllib.request.urlretrieve(NVNHLE_URL, zpath)
-    except OSError as e:
-        return r.end_step("nvnhle", started, False, "the download failed: %s" % e)
-    digest = hashlib.sha256(zpath.read_bytes()).hexdigest()
-    if digest != NVNHLE_SHA256:
-        return r.end_step("nvnhle", started, False, "the download does not match its SHA-256 (%s)" % digest)
-    shutil.unpack_archive(str(zpath), str(dist))
-    shutil.rmtree(work, ignore_errors=True)
+        try:
+            urllib.request.urlretrieve(NVNHLE_URL, zpath)
+        except OSError as e:
+            return r.end_step("nvnhle", started, False, "the download failed: %s" % e)
+        digest = hashlib.sha256(zpath.read_bytes()).hexdigest()
+        if digest != NVNHLE_SHA256:
+            return r.end_step("nvnhle", started, False, "the download does not match its SHA-256 (%s)" % digest)
+        shutil.unpack_archive(str(zpath), str(dist))
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
     ok = nvnhle_ok(dist)
     return r.end_step("nvnhle", started, ok, "" if ok else "the zip does not hold lib/ and include/nvnhle/")
 

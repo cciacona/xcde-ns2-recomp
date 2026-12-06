@@ -196,7 +196,7 @@ async function renderFiles(el, ctx, cfg, status) {
 
 // ---- 2. options ---------------------------------------------------------------------------------------------------------
 const NH = {
-  upscaler: { key: 'upscaler', def: 'console', opts: [['console', 'wiz.opt.up.console'], ['dlss', 'wiz.opt.up.dlss'], ['fsr1', 'wiz.opt.up.fsr1'], ['off', 'wiz.opt.up.off']] },
+  upscaler: { key: 'upscaler', def: 'console', opts: [['console', 'wiz.opt.up.console'], ['dlss', 'wiz.opt.up.dlss'], ['fsr3', 'wiz.opt.up.fsr3'], ['fsr1', 'wiz.opt.up.fsr1'], ['off', 'wiz.opt.up.off']] },
   dlss_model: { key: 'dlss_model', def: 'K', opts: [['K', 'wiz.opt.model.k'], ['J', 'J'], ['L', 'L'], ['M', 'M'], ['default', 'wiz.opt.model.default']] },
   vsync: { key: 'vsync', def: 'mailbox', opts: [['mailbox', 'wiz.opt.vsync.mailbox'], ['fifo', 'wiz.opt.vsync.fifo'], ['immediate', 'wiz.opt.vsync.immediate']] },
 };
@@ -240,6 +240,24 @@ async function renderOptions(el, ctx, cfg) {
 // ---- 3. build -----------------------------------------------------------------------------------------------------------
 function renderBuild(el, ctx, status) {
   let st = status;
+  // The clock: the launcher's start time, offset by the difference between its clock and this page's. The offset is
+  // measured when a status arrives (st.now is the launcher's time then); computing it on every tick from a status that a
+  // long silent step (the main lift) never refreshes froze the clock.
+  let skew = 0;
+  const setStatus = (v) => { st = v; skew = st?.now ? Date.now() / 1000 - st.now : 0; };
+  setStatus(status);
+  const clock = () => {
+    if (!st?.started_at) return '';
+    const end = st.finished_at && st.finished_at >= st.started_at ? st.finished_at + skew : Date.now() / 1000;
+    const s = Math.max(0, Math.round(end - (st.started_at + skew)));
+    const mmss = `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+    return st.finished_at && st.finished_at >= st.started_at ? t('wiz.build.took', { time: mmss }) : t('wiz.build.elapsed', { time: mmss });
+  };
+  const tick = setInterval(() => {
+    const node = el.querySelector('#build-clock');
+    if (!node || !document.body.contains(node)) { clearInterval(tick); return; }
+    node.textContent = clock();
+  }, 1000);
   const draw = () => {
     const pr = st?.progress || {};
     const steps = st?.steps || [];
@@ -255,6 +273,7 @@ function renderBuild(el, ctx, status) {
       <h1>${esc(finished ? t('wiz.build.done') : failed ? t('wiz.build.failed') : t('wiz.build.title'))}</h1>
       <p class="lead">${esc(failed ? (pr.message || '') : finished ? t('wiz.build.doneText') : (pr.message || t('wiz.build.lead')))}</p>
       <div class="bar"><span style="width:${pct.toFixed(1)}%"></span></div>
+      <div class="build-meta"><span>${running || finished ? `${Math.floor(finished ? 100 : pct)}%` : ''}</span><span id="build-clock">${esc(clock())}</span></div>
       <div class="step-list">${steps.map((s) => `<div class="tile ${s.state === 'todo' ? 'todo' : ''}">${badge(s)}<div class="grow"><div class="title">${esc(s.title)}</div>${s.detail ? `<div class="detail">${esc(s.detail)}</div>` : ''}</div></div>`).join('')}</div>
       ${showLog ? `<div class="log" id="log">${esc(logLines.slice(-300).join('\n'))}</div>` : ''}
       <div class="grow"></div>
@@ -274,7 +293,7 @@ function renderBuild(el, ctx, status) {
     el.querySelector('#cancel')?.addEventListener('click', () => api('cancel_setup'));
     el.querySelector('#back')?.addEventListener('click', () => { wizStep = 'options'; ctx.go('home'); });
     el.querySelector('#retry')?.addEventListener('click', async () => {
-      try { await api('start_setup'); st = await api('setup_status'); draw(); } catch (e) { toast(errText(e), 'error'); }
+      try { await api('start_setup'); setStatus(await api('setup_status')); draw(); } catch (e) { toast(errText(e), 'error'); }
     });
     el.querySelector('#to-play')?.addEventListener('click', () => { wizStep = null; ctx.go('home'); });
     refreshIcons();
@@ -286,5 +305,5 @@ function renderBuild(el, ctx, status) {
     const log = el.querySelector('#log');
     if (log) { log.textContent = logLines.slice(-300).join('\n'); log.scrollTop = log.scrollHeight; }
   });
-  ctx.onSetup(async () => { st = await api('setup_status').catch(() => st); draw(); });
+  ctx.onSetup(async () => { setStatus(await api('setup_status').catch(() => st)); draw(); });
 }

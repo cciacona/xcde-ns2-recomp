@@ -178,6 +178,7 @@ html, body { background: transparent; }
   background: linear-gradient(90deg, var(--color-glow), var(--color-focus));
   transition: width 300ms ease;
 }
+.build-meta { display: flex; justify-content: space-between; margin-top: 6px; font-variant-numeric: tabular-nums; color: var(--color-text-dim, inherit); font-size: 0.9em; }
 .step-list { display: flex; flex-direction: column; gap: 6px; }
 .step-list .tile { padding: 7px var(--space-4); gap: var(--space-3); }
 .step-list .tile .badge { width: 26px; height: 26px; }

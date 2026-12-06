@@ -683,6 +683,11 @@ struct SetupStatus {
     cpu_problem: Option<String>,
     /// set when this processor gets the compatible build of the game code (no FMA3: cpu.rs)
     cpu_note: Option<String>,
+    /// the setup run's start and end (seconds since 1970, 0 = none): the build page's clock
+    started_at: u64,
+    finished_at: u64,
+    /// seconds since 1970 by the launcher's clock, so the page measures with the same clock
+    now: u64,
 }
 
 #[tauri::command]
@@ -704,6 +709,9 @@ fn setup_status(app: AppHandle, state: State<Arc<setup::Shared>>) -> SetupStatus
         cpu_note: cpu::note(),
         log: state.log.lock().unwrap().iter().cloned().collect(),
         jobs: jobs_of(&cfg),
+        started_at: state.started_at.load(std::sync::atomic::Ordering::SeqCst),
+        finished_at: state.finished_at.load(std::sync::atomic::Ordering::SeqCst),
+        now: setup::unix_now(),
     }
 }
 
