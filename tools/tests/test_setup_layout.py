@@ -4,6 +4,7 @@
 import importlib.util
 import pathlib
 import shutil
+import sys
 import tempfile
 import unittest
 
@@ -41,6 +42,7 @@ class MovedInstallTest(unittest.TestCase):
         (base / "dump" / "main").write_bytes(b"NSO0")
         return base
 
+    @unittest.skipUnless(sys.platform == "win32", "Windows NTFS junctions require cmd mklink")
     def test_junction_is_repaired_after_the_folder_is_renamed(self):
         install = self.make_dump(self.dir / "install")
         self.assertEqual(self.setup.junction(install / "exefs", install / "dump", self.reporter), 0)
