@@ -213,7 +213,6 @@ pub fn ensure_play_paths(dir: &Path, p: &Paths) -> Result<(), String> {
         ini.set("dlss", "frame_gen", "0");
         ini.set("upscale", "render_quality", "native");
         ini.set("upscale", "lock_render_size", "1");
-        ini.set("hdr", "mode", "auto");
         ini.set("xcde", "fps", "60");
         ini.set("nvnhle", "upscaler", "console");
         ini.set("nvnhle", "resolution_scale", "1x");
@@ -308,6 +307,7 @@ mod tests {
         assert_eq!(ini.get("dlss", "frame_gen").as_deref(), Some("0"));
         assert_eq!(ini.get("upscale", "render_quality").as_deref(), Some("native"));
         assert_eq!(ini.get("upscale", "lock_render_size").as_deref(), Some("1"));
+        assert_eq!(ini.get("hdr", "mode"), None);
         assert_eq!(ini.get("xcde", "fps").as_deref(), Some("60"));
         assert_eq!(ini.get("nvnhle", "upscaler").as_deref(), Some("console"));
         assert_eq!(ini.get("nvnhle", "resolution_scale").as_deref(), Some("1x"));

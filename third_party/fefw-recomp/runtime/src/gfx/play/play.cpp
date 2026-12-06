@@ -925,6 +925,7 @@ void apply_pending_settings(uint64_t now) {
     const int old_monitor = st.settings.display.monitor;
     const int old_w = st.settings.display.width, old_h = st.settings.display.height;
     const Game3dSettings old_g3d = st.settings.game3d;
+    const extras::HdrMode old_hdr_mode = st.settings.extras.hdr.mode;
     st.settings = s;
     st.settings_epoch++;
     lk.unlock();
@@ -938,6 +939,13 @@ void apply_pending_settings(uint64_t now) {
     if (const GamePlay* gp = game_play(); gp && gp->settings_changed) gp->settings_changed(s);     // the game's display options, lock-on
     extras::set_settings(s.extras);
     extras::hdr_refresh_levels();
+    if (s.extras.hdr.mode != old_hdr_mode && config_has("hdr", "mode") && !std::getenv("NXRT_HDR_MODE")) {
+        static const char* const kHdrModeWords[] = {"off", "auto", "on", "native"};
+        const int idx = std::clamp(static_cast<int>(s.extras.hdr.mode), 0, 3);
+        std::string werr;
+        if (!config_write("hdr", "mode", kHdrModeWords[idx], &werr))
+            NXLOG_W(kTag, "cannot sync [hdr] mode to nxrt.ini: %s", werr.c_str());
+    }
     apply_fps_counter(s.fps);
     st.want_present.store(static_cast<int>(present_mode_for(s.display)));
     apply_audio(s.audio);
@@ -1298,6 +1306,17 @@ public:
             s.present_mode = gfx::present_mode_name(st.renderer->present_mode());
             const uint64_t now = now_ns();
             const uint64_t frames = st.renderer->stats().frames;
+            std::lock_guard<std::mutex> lk(st.st_mu);
+            if (now - st.fps_last_ns > 1000 * kMs) {
+                if (st.fps_last_ns) st.fps = static_cast<double>(frames - st.fps_last_frames) * 1e9 / static_cast<double>(now - st.fps_last_ns);
+                st.fps_last_frames = frames;
+                st.fps_last_ns = now;
+            }
+            s.fps = st.fps;
+        } else if (nvn::n2den::active()) {
+            s.present_mode = nvn::n2den::get_setting("use_vsync");
+            const uint64_t now = now_ns();
+            const uint64_t frames = st.boundary_frames.load(std::memory_order_relaxed);
             std::lock_guard<std::mutex> lk(st.st_mu);
             if (now - st.fps_last_ns > 1000 * kMs) {
                 if (st.fps_last_ns) st.fps = static_cast<double>(frames - st.fps_last_frames) * 1e9 / static_cast<double>(now - st.fps_last_ns);

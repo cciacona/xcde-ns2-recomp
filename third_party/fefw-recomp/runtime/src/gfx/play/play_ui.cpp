@@ -610,11 +610,23 @@ void pane_end(const LiveStatus& live) {
         ImGui::Text("%s: %d x %d  (%.1f fps)", tr("画面", "Output"), live.width, live.height, live.fps);
         ImGui::Text("%s: %.1f Hz  |  %s", tr("显示器", "Display"), live.refresh_hz, cstr(live.present_mode));
         const extras::HdrState hs = extras::hdr_state();
-        ImGui::Text("HDR: %s  (%s)", hs.scene_hdr ? tr("开", "On") : tr("关", "Off"), extras::output_kind_name(hs.output));
-        const nvn::DlssLiveInfo dli = nvn::dlss_live_info();
-        const char* up_txt = !dli.active_name.empty() ? dli.active_name.c_str()
-                           : (!dli.upscaler.empty() ? dli.upscaler.c_str() : "-");
-        ImGui::Text("%s: %s", tr("3D 超分", "3D Upscaler"), up_txt);
+        const bool hdr_on = hs.scene_hdr || hs.output != extras::OutputKind::Sdr8;
+        ImGui::Text("HDR: %s  (%s)", hdr_on ? tr("开", "On") : tr("关", "Off"), extras::output_kind_name(hs.output));
+        if (nvn::n2den::active()) {
+            const std::string nh_up = nvn::n2den::get_setting("nvn_upscaler");
+            const char* nh_txt = nh_up == "Auto" ? tr("主机原版 (DLSS)", "Console (DLSS)")
+                               : nh_up == "Dlss" ? "DLSS"
+                               : nh_up == "Fsr3" ? "FSR 3.1"
+                               : nh_up == "Fsr1" ? "FSR 1"
+                               : nh_up == "Copy" ? tr("关闭", "Off")
+                               : (!nh_up.empty() ? nh_up.c_str() : "-");
+            ImGui::Text("%s: %s", tr("3D 超分", "3D Upscaler"), nh_txt);
+        } else {
+            const nvn::DlssLiveInfo dli = nvn::dlss_live_info();
+            const char* up_txt = !dli.active_name.empty() ? dli.active_name.c_str()
+                               : (!dli.upscaler.empty() ? dli.upscaler.c_str() : "-");
+            ImGui::Text("%s: %s", tr("3D 超分", "3D Upscaler"), up_txt);
+        }
         const nvn::VramLiveInfo vli = nvn::vram_live_info();
         if (vli.vram_total_mb > 0) {
             if (vli.budget_live) {
@@ -634,9 +646,13 @@ void pane_end(const LiveStatus& live) {
                             vli.capture_on ? ", capture" : "");
             }
         }
-        const int backlog = gfx::shader_backlog();
-        if (backlog > 0) ImGui::TextColored(kOrange, "%s: %d", tr("后台着色器编译剩余", "Shaders left"), backlog);
-        else ImGui::TextColored(kDimText, "%s", tr("着色器缓存已就绪", "Shader cache ready"));
+        if (nvn::n2den::active()) {
+            ImGui::TextColored(kDimText, "%s: NVN-HLE (Vulkan)", tr("渲染器", "Renderer"));
+        } else {
+            const int backlog = gfx::shader_backlog();
+            if (backlog > 0) ImGui::TextColored(kOrange, "%s: %d", tr("后台着色器编译剩余", "Shaders left"), backlog);
+            else ImGui::TextColored(kDimText, "%s", tr("着色器缓存已就绪", "Shader cache ready"));
+        }
         if (live.pads > 0) ImGui::TextColored(kDimText, "%s: %s", tr("手柄", "Pad"), live.pad_name.c_str());
         else ImGui::TextColored(kDimText, "%s", tr("手柄: 未连接 (键鼠模式)", "Pad: None (KB/Mouse)"));
 
@@ -1059,7 +1075,143 @@ void nvnhle_save(const char* key, const char* value) {
     else NXLOG_I("play", "[nvnhle] %s -> %s saved to nxrt.ini", key, value);
 }
 
-void tab_graphics_nvnhle() {
+void draw_colour_grading_group(Page& p) {
+    extras::PictureSettings& pic = p.edit.extras.picture;
+    card_group("画面色调 (拖动实时生效)", "Colour Grading (Live)");
+    if (card_button("pic_neutral", "恢复原版色调", "Preset: Neutral",
+                    "将对比度、饱和度、黑位、伽马恢复为游戏原始输出，实时生效。",
+                    "Resets contrast, saturation, black level and gamma to untouched game output.",
+                    pic.neutral() ? tr("当前", "Active") : "")) {
+        if (extras::picture_preset("neutral", &pic)) {
+            extras::set_picture_live(pic);
+            mark(p);
+        }
+    }
+    if (card_button("pic_vivid", "鲜艳通透预设", "Preset: Vivid",
+                    "适度提升通透度：对比度 1.10、饱和度 1.15、黑位 -0.03，可有效消除画面灰蒙感，实时生效。",
+                    "Modest boost: contrast 1.10, saturation 1.15, black level -0.03. Live preview.")) {
+        if (extras::picture_preset("vivid", &pic)) {
+            extras::set_picture_live(pic);
+            mark(p);
+        }
+    }
+    const SliderHint h_pic_con = hint_contrast(pic.contrast);
+    if (card_slider_f("pic_con", "对比度", "Contrast",
+                      "拉大明暗反差。1.00 为游戏原版默认值，修改时画面实时变化。\n\n调高直到画面不再发平；如果阴影变成死黑，就调低。",
+                      "Spreads tones from mid-grey; 1.00 is untouched. Applies live.\n\n"
+                      "Raise it until the picture stops looking flat. Lower it if shadows turn solid black.",
+                      &pic.contrast, 0.50, 1.50, 0.02, "%.2f", false, true, hint_tag(h_pic_con))) {
+        extras::set_picture_live(pic);
+        mark(p);
+    }
+    const SliderHint h_pic_sat = hint_saturation(pic.saturation);
+    if (card_slider_f("pic_sat", "饱和度", "Saturation",
+                      "调整画面色彩鲜艳程度。0.00 为黑白，1.00 为原版，推荐 1.00~1.20。\n\n调高直到颜色显得鲜活；如果皮肤或草地开始不自然，就调低。",
+                      "Colour intensity; 1.00 is untouched. Applies live.\n\n"
+                      "Raise it until colours look lively. Lower it if skin or grass starts to look unnatural.",
+                      &pic.saturation, 0.00, 2.00, 0.05, "%.2f", false, true, hint_tag(h_pic_sat))) {
+        extras::set_picture_live(pic);
+        mark(p);
+    }
+    const SliderHint h_pic_blk = hint_black(pic.black);
+    if (card_slider_f("pic_blk", "黑位调整", "Black level",
+                      "设为负值（如 -0.03）可压暗发灰的暗部，让夜景和阴影更通透；0.00 为原版。\n\n把 HDR 测试图设为「黑位」，然后调整此项，直到最暗的方块刚好勉强可见。",
+                      "Negative pulls hazy shadows toward pure black; 0.00 is untouched.\n\n"
+                      "Set HDR test pattern to Black level, then adjust this until the darkest squares are only just visible.",
+                      &pic.black, -0.25, 0.25, 0.01, "%+.2f", false, true, hint_tag(h_pic_blk))) {
+        extras::set_picture_live(pic);
+        mark(p);
+    }
+    const SliderHint h_pic_gam = hint_gamma(pic.gamma);
+    if (card_slider_f("pic_gam", "伽马亮度", "Gamma",
+                      "调整中间调亮度：大于 1.00 画面更亮，小于 1.00 更暗，不影响纯黑和纯白。\n\n如果人脸和场景太暗就调高，显得发白就调低。",
+                      "Mid-tone brightness; 1.00 is untouched.\n\n"
+                      "Raise it if faces and scenery look too dark. Lower it if they look washed out.",
+                      &pic.gamma, 0.50, 2.00, 0.05, "%.2f", false, true, hint_tag(h_pic_gam))) {
+        extras::set_picture_live(pic);
+        mark(p);
+    }
+}
+
+void draw_hdr_group(Page& p, bool nvnhle) {
+    extras::HdrSettings& hdr = p.edit.extras.hdr;
+    card_group("HDR 高动态范围输出", "HDR Output");
+    int hmode = nvnhle ? std::min(static_cast<int>(hdr.mode), 2) : static_cast<int>(hdr.mode);
+    if (card_choice("hdr_mode", "HDR 模式", "HDR mode",
+                    nvnhle ? "以 HDR10 输出到开启了系统 HDR 的显示器。选「自动」时 Windows 开启 HDR 即启用，修改后需重启游戏。"
+                           : "开启需显示器及 Windows 系统均开启 HDR。「Switch 2 原生 HDR」使用游戏原版 HDR 色调映射参数。\n\n选「自动」，Windows 开启 HDR 时就会使用 HDR。修改后需重启游戏。",
+                    nvnhle ? "Outputs HDR10 when Windows HDR is active. Choose Auto to enable HDR whenever Windows has HDR on. Restart the game after changing it."
+                           : "Requires an HDR display with Windows HDR enabled.\n\n"
+                             "Choose Auto to use HDR whenever Windows has HDR on. Restart the game after changing it.",
+                    &hmode, kHdrModeZh, kHdrModeEn, nvnhle ? 3 : 4, true)) {
+        hdr.mode = static_cast<extras::HdrMode>(hmode);
+        mark(p);
+    }
+    if (!nvnhle) {
+        int hfmt = static_cast<int>(hdr.format);
+        if (card_choice("hdr_fmt", "HDR 信号格式", "HDR format",
+                        "发送给显示器的信号格式：HDR10 或 scRGB，自动会优先选用显示器原生支持的 HDR10。\n\n保持「自动」。只有显示器或录制软件需要 scRGB 时才修改。修改后需重启游戏。",
+                        "Signal format sent to display (HDR10 or scRGB).\n\n"
+                        "Leave this on Auto. Only change it if your display or recording software needs scRGB. Restart the game after changing it.",
+                        &hfmt, kHdrFmtZh, kHdrFmtEn, 3, true)) {
+            hdr.format = static_cast<extras::HdrFormat>(hfmt);
+            mark(p);
+        }
+    }
+    int peak = static_cast<int>(std::lround(hdr.peak_nits));
+    const SliderHint h_peak = hint_peak(peak);
+    if (card_slider_i("hdr_peak", "HDR 峰值亮度", "HDR peak brightness",
+                      "高光能达到的最大亮度（尼特），设为自动则直接读取显示器上报的峰值亮度。\n\n把 HDR 测试图设为「峰值亮度」，然后调高此项，直到小方块消失。拿不准时，使用显示器规格中的最高亮度。",
+                      "Maximum highlight brightness in nits (Auto reads display capability).\n\n"
+                      "Set HDR test pattern to Peak brightness, then raise this until the small squares disappear. If you can't tell, use the maximum brightness from your display's specs.",
+                      &peak, 0, 2000, 50, "%d nits", false, false, tr("自动", "Auto"), 200, hint_tag(h_peak))) {
+        hdr.peak_nits = peak;
+        mark(p);
+    }
+    int paper = static_cast<int>(std::lround(hdr.paper_white_nits));
+    const SliderHint h_paper = hint_paper_white(paper);
+    if (card_slider_i("hdr_paper", "HDR 纸白亮度", "HDR paper white",
+                      "普通白色的亮度（尼特），自动会跟随 Windows SDR 内容亮度设置。「HDR 界面亮度」为自动时，界面也使用此亮度。\n\n调整此项，直到云和雪等白色的东西明亮干净，看起来又不累眼。",
+                      "Standard white luminance in nits. The UI uses it too while HDR UI brightness is on Auto.\n\n"
+                      "Adjust this until white things like clouds and snow look bright and clean, but comfortable to look at.",
+                      &paper, 0, 500, 10, "%d nits", false, false, tr("自动", "Auto"), 80, hint_tag(h_paper))) {
+        hdr.paper_white_nits = paper;
+        mark(p);
+    }
+    const SliderHint h_boost = hint_boost(hdr.highlight_boost);
+    if (card_slider_f("hdr_boost", "HDR 高光增强", "HDR highlight boost",
+                      "控制高光向峰值亮度扩展的幅度，0.00 接近 SDR，1.00 标准 HDR。\n\n调高直到太阳和反光闪耀；如果明亮的天空变成一片白，就调低。",
+                      "Expands highlights toward peak brightness.\n\n"
+                      "Raise it until the sun and reflections sparkle. Lower it if bright skies turn into plain white.",
+                      &hdr.highlight_boost, 0.0, 2.0, 0.10, "%.2f", false, true, hint_tag(h_boost))) {
+        mark(p);
+    }
+    if (!nvnhle) {
+        int ui_white = static_cast<int>(std::lround(hdr.ui_white_nits));
+        const SliderHint h_ui = hint_ui_white(ui_white, hdr.paper_white_nits);
+        if (card_slider_i("hdr_ui", "HDR 界面亮度", "HDR UI brightness",
+                          "游戏菜单、HUD 与字幕的亮度（尼特），与画面其余部分分开调整。「自动」与纸白相同。\n\n调整此项，直到菜单和字幕清晰易读又不刺眼。",
+                          "Brightness of the game's menus, HUD and subtitles in nits, separate from the rest of the picture. Auto matches paper white.\n\n"
+                          "Adjust this until menus and subtitles are easy to read without glaring.",
+                          &ui_white, 0, 500, 10, "%d nits", false, false, tr("自动", "Auto"), 80, hint_tag(h_ui))) {
+            hdr.ui_white_nits = ui_white;
+            mark(p);
+        }
+    }
+    if (card_toggle("hdr_deband", "HDR 去色带", "HDR debanding",
+                    "用细微的噪点消除 HDR 拉伸后天空、雾气和光晕中出现的色带。\n\n保持开启。只有在画面中看到颗粒感时才关闭。",
+                    "Hides the colour banding HDR can show in skies, fog and glows, using a very fine noise.\n\n"
+                    "Leave this on. Turn it off only if you notice grain in the picture.", &hdr.deband, false, true)) {
+        mark(p);
+    }
+    card_choice("hdr_pattern", "HDR 测试图", "HDR test pattern",
+                "选择一张测试图，然后：\n- 峰值亮度：调高「HDR 峰值亮度」，直到小方块消失。\n- 亮度阶梯：把「HDR 峰值亮度」设为最后一格仍比左边更亮的那一格的亮度（从左到右 300 至 1000 尼特）。\n- 黑位：调整「黑位」，直到最暗的方块刚好勉强可见。",
+                "Pick a test pattern, then:\n- Peak brightness: raise HDR peak brightness until the small squares disappear.\n- Brightness staircase: set HDR peak brightness to the last bar that is still brighter than the one to its left (bars go 300 to 1000 nits, left to right).\n- Black level: adjust Black level until the darkest squares are only just visible.",
+                &g_hdr_pattern, kHdrPatternZh, kHdrPatternEn, 4, false, true);
+    if (chosen_pattern() != extras::HdrPattern::None) extras::set_hdr_pattern(chosen_pattern(), static_cast<float>(hdr.peak_nits));
+}
+
+void tab_graphics_nvnhle(Page& p) {
     static const char* const kUpKeys[] = {"console", "dlss", "fsr3", "fsr1", "off"};
     static const char* const kUpZh[] = {"主机原版 (游戏自带 DLSS)", "DLSS (替换全部超分)", "FSR 3.1 (任意显卡，AMD / Intel 推荐)", "FSR 1", "关闭 (双线性)"};
     static const char* const kUpEn[] = {"Console (the game's own DLSS)", "DLSS (replaces every upscaler)", "FSR 3.1 (any GPU; for AMD / Intel)", "FSR 1",
@@ -1144,18 +1296,18 @@ void tab_graphics_nvnhle() {
                     &vsync, kVsyncZh, kVsyncEn, 3, true)) {
         nvnhle_save("vsync", kVsyncKeys[vsync]);
     }
+    draw_colour_grading_group(p);
+    draw_hdr_group(p, true);
 }
 
 void tab_graphics(const LiveStatus& live, Page& p, float bottom_h) {
     DisplaySettings& d = p.edit.display;
     Game3dSettings& g3d = p.edit.game3d;
-    extras::PictureSettings& pic = p.edit.extras.picture;
-    extras::HdrSettings& hdr = p.edit.extras.hdr;
     extras::UpscaleSettings& up = p.edit.extras.upscale;
 
     pane_begin("tab_graphics", bottom_h);
     if (nvn::n2den::active()) {
-        tab_graphics_nvnhle();
+        tab_graphics_nvnhle(p);
         pane_end(live);
         return;
     }
@@ -1233,60 +1385,7 @@ void tab_graphics(const LiveStatus& live, Page& p, float bottom_h) {
         }
     }
 
-    card_group("画面色调 (拖动实时生效)", "Colour Grading (Live)");
-    if (card_button("pic_neutral", "恢复原版色调", "Preset: Neutral",
-                    "将对比度、饱和度、黑位、伽马恢复为游戏原始输出，实时生效。",
-                    "Resets contrast, saturation, black level and gamma to untouched game output.",
-                    pic.neutral() ? tr("当前", "Active") : "")) {
-        if (extras::picture_preset("neutral", &pic)) {
-            extras::set_picture_live(pic);
-            mark(p);
-        }
-    }
-    if (card_button("pic_vivid", "鲜艳通透预设", "Preset: Vivid",
-                    "适度提升通透度：对比度 1.10、饱和度 1.15、黑位 -0.03，可有效消除画面灰蒙感，实时生效。",
-                    "Modest boost: contrast 1.10, saturation 1.15, black level -0.03. Live preview.")) {
-        if (extras::picture_preset("vivid", &pic)) {
-            extras::set_picture_live(pic);
-            mark(p);
-        }
-    }
-    const SliderHint h_pic_con = hint_contrast(pic.contrast);
-    if (card_slider_f("pic_con", "对比度", "Contrast",
-                      "拉大明暗反差。1.00 为游戏原版默认值，修改时画面实时变化。\n\n调高直到画面不再发平；如果阴影变成死黑，就调低。",
-                      "Spreads tones from mid-grey; 1.00 is untouched. Applies live.\n\n"
-                      "Raise it until the picture stops looking flat. Lower it if shadows turn solid black.",
-                      &pic.contrast, 0.50, 1.50, 0.02, "%.2f", false, true, hint_tag(h_pic_con))) {
-        extras::set_picture_live(pic);
-        mark(p);
-    }
-    const SliderHint h_pic_sat = hint_saturation(pic.saturation);
-    if (card_slider_f("pic_sat", "饱和度", "Saturation",
-                      "调整画面色彩鲜艳程度。0.00 为黑白，1.00 为原版，推荐 1.00~1.20。\n\n调高直到颜色显得鲜活；如果皮肤或草地开始不自然，就调低。",
-                      "Colour intensity; 1.00 is untouched. Applies live.\n\n"
-                      "Raise it until colours look lively. Lower it if skin or grass starts to look unnatural.",
-                      &pic.saturation, 0.00, 2.00, 0.05, "%.2f", false, true, hint_tag(h_pic_sat))) {
-        extras::set_picture_live(pic);
-        mark(p);
-    }
-    const SliderHint h_pic_blk = hint_black(pic.black);
-    if (card_slider_f("pic_blk", "黑位调整", "Black level",
-                      "设为负值（如 -0.03）可压暗发灰的暗部，让夜景和阴影更通透；0.00 为原版。\n\n把 HDR 测试图设为「黑位」，然后调整此项，直到最暗的方块刚好勉强可见。",
-                      "Negative pulls hazy shadows toward pure black; 0.00 is untouched.\n\n"
-                      "Set HDR test pattern to Black level, then adjust this until the darkest squares are only just visible.",
-                      &pic.black, -0.25, 0.25, 0.01, "%+.2f", false, true, hint_tag(h_pic_blk))) {
-        extras::set_picture_live(pic);
-        mark(p);
-    }
-    const SliderHint h_pic_gam = hint_gamma(pic.gamma);
-    if (card_slider_f("pic_gam", "伽马亮度", "Gamma",
-                      "调整中间调亮度：大于 1.00 画面更亮，小于 1.00 更暗，不影响纯黑和纯白。\n\n如果人脸和场景太暗就调高，显得发白就调低。",
-                      "Mid-tone brightness; 1.00 is untouched.\n\n"
-                      "Raise it if faces and scenery look too dark. Lower it if they look washed out.",
-                      &pic.gamma, 0.50, 2.00, 0.05, "%.2f", false, true, hint_tag(h_pic_gam))) {
-        extras::set_picture_live(pic);
-        mark(p);
-    }
+    draw_colour_grading_group(p);
 
     card_group("贴图与渲染优化", "Textures & Rendering");
     int aniso = 0;
@@ -1356,74 +1455,7 @@ void tab_graphics(const LiveStatus& live, Page& p, float bottom_h) {
         }
     }
 
-    card_group("HDR 高动态范围输出", "HDR Output");
-    int hmode = static_cast<int>(hdr.mode);
-    if (card_choice("hdr_mode", "HDR 模式", "HDR mode",
-                    "开启需显示器及 Windows 系统均开启 HDR。「Switch 2 原生 HDR」使用游戏原版 HDR 色调映射参数。\n\n选「自动」，Windows 开启 HDR 时就会使用 HDR。修改后需重启游戏。",
-                    "Requires an HDR display with Windows HDR enabled.\n\n"
-                    "Choose Auto to use HDR whenever Windows has HDR on. Restart the game after changing it.",
-                    &hmode, kHdrModeZh, kHdrModeEn, 4, true)) {
-        hdr.mode = static_cast<extras::HdrMode>(hmode);
-        mark(p);
-    }
-    int hfmt = static_cast<int>(hdr.format);
-    if (card_choice("hdr_fmt", "HDR 信号格式", "HDR format",
-                    "发送给显示器的信号格式：HDR10 或 scRGB，自动会优先选用显示器原生支持的 HDR10。\n\n保持「自动」。只有显示器或录制软件需要 scRGB 时才修改。修改后需重启游戏。",
-                    "Signal format sent to display (HDR10 or scRGB).\n\n"
-                    "Leave this on Auto. Only change it if your display or recording software needs scRGB. Restart the game after changing it.",
-                    &hfmt, kHdrFmtZh, kHdrFmtEn, 3, true)) {
-        hdr.format = static_cast<extras::HdrFormat>(hfmt);
-        mark(p);
-    }
-    int peak = static_cast<int>(std::lround(hdr.peak_nits));
-    const SliderHint h_peak = hint_peak(peak);
-    if (card_slider_i("hdr_peak", "HDR 峰值亮度", "HDR peak brightness",
-                      "高光能达到的最大亮度（尼特），设为自动则直接读取显示器上报的峰值亮度。\n\n把 HDR 测试图设为「峰值亮度」，然后调高此项，直到小方块消失。拿不准时，使用显示器规格中的最高亮度。",
-                      "Maximum highlight brightness in nits (Auto reads display capability).\n\n"
-                      "Set HDR test pattern to Peak brightness, then raise this until the small squares disappear. If you can't tell, use the maximum brightness from your display's specs.",
-                      &peak, 0, 2000, 50, "%d nits", false, false, tr("自动", "Auto"), 200, hint_tag(h_peak))) {
-        hdr.peak_nits = peak;
-        mark(p);
-    }
-    int paper = static_cast<int>(std::lround(hdr.paper_white_nits));
-    const SliderHint h_paper = hint_paper_white(paper);
-    if (card_slider_i("hdr_paper", "HDR 纸白亮度", "HDR paper white",
-                      "普通白色的亮度（尼特），自动会跟随 Windows SDR 内容亮度设置。「HDR 界面亮度」为自动时，界面也使用此亮度。\n\n调整此项，直到云和雪等白色的东西明亮干净，看起来又不累眼。",
-                      "Standard white luminance in nits. The UI uses it too while HDR UI brightness is on Auto.\n\n"
-                      "Adjust this until white things like clouds and snow look bright and clean, but comfortable to look at.",
-                      &paper, 0, 500, 10, "%d nits", false, false, tr("自动", "Auto"), 80, hint_tag(h_paper))) {
-        hdr.paper_white_nits = paper;
-        mark(p);
-    }
-    const SliderHint h_boost = hint_boost(hdr.highlight_boost);
-    if (card_slider_f("hdr_boost", "HDR 高光增强", "HDR highlight boost",
-                      "控制高光向峰值亮度扩展的幅度，0.00 接近 SDR，1.00 标准 HDR。\n\n调高直到太阳和反光闪耀；如果明亮的天空变成一片白，就调低。",
-                      "Expands highlights toward peak brightness.\n\n"
-                      "Raise it until the sun and reflections sparkle. Lower it if bright skies turn into plain white.",
-                      &hdr.highlight_boost, 0.0, 2.0, 0.10, "%.2f", false, true, hint_tag(h_boost))) {
-        mark(p);
-    }
-    int ui_white = static_cast<int>(std::lround(hdr.ui_white_nits));
-    const SliderHint h_ui = hint_ui_white(ui_white, hdr.paper_white_nits);
-    if (card_slider_i("hdr_ui", "HDR 界面亮度", "HDR UI brightness",
-                      "游戏菜单、HUD 与字幕的亮度（尼特），与画面其余部分分开调整。「自动」与纸白相同。\n\n调整此项，直到菜单和字幕清晰易读又不刺眼。",
-                      "Brightness of the game's menus, HUD and subtitles in nits, separate from the rest of the picture. Auto matches paper white.\n\n"
-                      "Adjust this until menus and subtitles are easy to read without glaring.",
-                      &ui_white, 0, 500, 10, "%d nits", false, false, tr("自动", "Auto"), 80, hint_tag(h_ui))) {
-        hdr.ui_white_nits = ui_white;
-        mark(p);
-    }
-    if (card_toggle("hdr_deband", "HDR 去色带", "HDR debanding",
-                    "用细微的噪点消除 HDR 拉伸后天空、雾气和光晕中出现的色带。\n\n保持开启。只有在画面中看到颗粒感时才关闭。",
-                    "Hides the colour banding HDR can show in skies, fog and glows, using a very fine noise.\n\n"
-                    "Leave this on. Turn it off only if you notice grain in the picture.", &hdr.deband, false, true)) {
-        mark(p);
-    }
-    card_choice("hdr_pattern", "HDR 测试图", "HDR test pattern",
-                "选择一张测试图，然后：\n- 峰值亮度：调高「HDR 峰值亮度」，直到小方块消失。\n- 亮度阶梯：把「HDR 峰值亮度」设为最后一格仍比左边更亮的那一格的亮度（从左到右 300 至 1000 尼特）。\n- 黑位：调整「黑位」，直到最暗的方块刚好勉强可见。",
-                "Pick a test pattern, then:\n- Peak brightness: raise HDR peak brightness until the small squares disappear.\n- Brightness staircase: set HDR peak brightness to the last bar that is still brighter than the one to its left (bars go 300 to 1000 nits, left to right).\n- Black level: adjust Black level until the darkest squares are only just visible.",
-                &g_hdr_pattern, kHdrPatternZh, kHdrPatternEn, 4, false, true);
-    if (chosen_pattern() != extras::HdrPattern::None) extras::set_hdr_pattern(chosen_pattern(), static_cast<float>(hdr.peak_nits));
+    draw_hdr_group(p, false);
 
     // ---- Experimental: options of this PC version, not of the game, each with what it costs ----
     card_group("实验性功能", "Experimental");

@@ -28,10 +28,13 @@
 #include <windows.h>
 
 #include "nvnhle/embed.h"
+#include "extras/foreign_post.h"
+#include "extras/win_display.h"
 #include "nxrt/abi.h"
 #include "nxrt/config.h"
 #include "nxrt/diag.h"
 #include "nxrt/dispatch.h"
+#include "nxrt/extras.h"
 #include "nxrt/kernel.h"
 #include "nxrt/log.h"
 #include "nxrt/memory.h"
@@ -174,7 +177,7 @@ bool QueryMapped(void*, uint64_t va, uint64_t* end) {
 uint64_t MappingGeneration(void*) { return mem::vm_generation() + mem::heap_epoch(); }
 
 // The player's NVN-HLE choices ([nvnhle] in nxrt.ini, written by the settings page), set before Start reads them.
-void ApplyConfiguredSettings() {
+void ApplyConfiguredSettings(void* native_window) {
     struct Map { const char* ini; const char* setting; const char* fallback; const char* const* from; const char* const* to; int n; };
     static const char* const kUpFrom[] = {"console", "dlss", "fsr3", "fsr1", "off"};
     static const char* const kUpTo[] = {"Auto", "Dlss", "Fsr3", "Fsr1", "Copy"};
@@ -226,6 +229,20 @@ void ApplyConfiguredSettings() {
     // _putenv_s also sets the Windows environment block, which NVN-HLE reads (functions_window.cpp DisplayPeriodNs).
     const int64_t fps = config_get_int("xcde", "fps", 60);
     if (!std::getenv("EDEN_NX2_DISPLAY_HZ") && fps != 60) _putenv_s("EDEN_NX2_DISPLAY_HZ", std::to_string(fps <= 0 ? 0 : fps).c_str());
+
+    const extras::HdrSettings hcfg = extras::settings().hdr;
+    extras::DisplayHdrInfo di;
+    extras::query_display_hdr(native_window, &di);
+    bool want_hdr = false;
+    switch (hcfg.mode) {
+        case extras::HdrMode::Off: want_hdr = false; break;
+        case extras::HdrMode::Auto: want_hdr = di.valid && di.hdr_enabled; break;
+        case extras::HdrMode::On:
+        case extras::HdrMode::Native: want_hdr = true; break;
+    }
+    N2denNvnhle::SetSetting("hdr_output", want_hdr ? "true" : "false");
+    extras::hdr_set_state(extras::resolve_foreign_hdr_state(
+        hcfg, VK_FORMAT_UNDEFINED, di.valid && di.hdr_enabled, di.max_nits, di.sdr_white_nits));
 }
 
 // Frames NVN-HLE has presented (the overlay is drawn into each one): the first-start splash watches their rate. The runtime's
@@ -620,7 +637,7 @@ bool start(const StartDesc& desc, std::string* error) {
     // Deterministic test runs: the guest sleep advances virtual time without waiting, so NVN-HLE's first-start hold
     // (it sleeps through sleep_guest_ns) would spin. Off there; the library reads the process environment.
     if (nxrt::tt::deterministic()) ::SetEnvironmentVariableA("EDEN_NX2_NVN_FIRST_START_HOLD", "0");
-    ApplyConfiguredSettings();
+    ApplyConfiguredSettings(desc.native_window);
     splash::g_owner = static_cast<HWND>(desc.native_window);
     N2denNvnhle::SetLoadProgress(&splash::OnProgress, nullptr);
     splash::OpenIfFirstStart(data_dir, desc.program_id);
@@ -634,10 +651,11 @@ bool start(const StartDesc& desc, std::string* error) {
     nxrt::svc_set_vamm_retain_pages(true);
     set_proc_resolver(&Resolve);
     NXLOG_I(kTag, "n2den NVN-HLE started: %zu NVN functions, %ux%u", N2denNvnhle::FunctionCount(), desc.width, desc.height);
-    NXLOG_I(kTag, "NVN-HLE settings: upscaler %s, scale %s, window scaler %s, vsync %s, DLSS model %s",
+    NXLOG_I(kTag, "NVN-HLE settings: upscaler %s, scale %s, window scaler %s, vsync %s, DLSS model %s, hdr %s",
             N2denNvnhle::GetSetting("nvn_upscaler").c_str(), N2denNvnhle::GetSetting("resolution_setup").c_str(),
             N2denNvnhle::GetSetting("scaling_filter").c_str(), N2denNvnhle::GetSetting("use_vsync").c_str(),
-            std::getenv("EDEN_NX2_DLSS_PRESET") ? std::getenv("EDEN_NX2_DLSS_PRESET") : "K");
+            std::getenv("EDEN_NX2_DLSS_PRESET") ? std::getenv("EDEN_NX2_DLSS_PRESET") : "K",
+            N2denNvnhle::GetSetting("hdr_output").c_str());
     debug::maybe_start();
     return true;
 }

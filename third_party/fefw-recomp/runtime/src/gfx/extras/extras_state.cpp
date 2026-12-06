@@ -211,7 +211,7 @@ void hdr_set_state(const HdrState& s) {
 
 void hdr_refresh_levels() {
     HdrState hs = hdr_state();
-    if (!hs.scene_hdr) return;
+    if (!hs.scene_hdr && hs.output == OutputKind::Sdr8) return;
     const Settings es = settings();
     hdr_resolve_levels(es.hdr, hs.display_hdr, hs.display_peak_nits, hs.display_sdr_white_nits, &hs.paper_white_nits, &hs.peak_nits);
     if (es.hdr.mode == HdrMode::Native && es.hdr.paper_white_nits <= 0 && hs.game_standard_nits >= 80.0f) {

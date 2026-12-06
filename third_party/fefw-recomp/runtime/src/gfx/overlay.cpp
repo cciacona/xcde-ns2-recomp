@@ -39,6 +39,7 @@
 #include "nxrt/nvn_n2den.h"
 #include "nxrt/platform.h"
 #include "nxrt/services_api.h"
+#include "extras/foreign_post.h"
 #include "extras/framegen.h"
 #include "extras/overlay_composite.h"
 #include "fps_stats.h"
@@ -198,6 +199,7 @@ struct Overlay::Impl {
     bool backend_ready = false;
     // foreign mode (Context::foreign): the Vulkan backend starts on the first frame, with that renderer's device
     bool foreign_failed = false;
+    extras::ForeignPost foreign_post;
     VkDevice foreign_device = VK_NULL_HANDLE;
     VkRenderPass foreign_pass = VK_NULL_HANDLE;
     VkFormat foreign_format = VK_FORMAT_UNDEFINED;
@@ -1917,25 +1919,41 @@ void Overlay::draw(const FrameInfo& f) {
                 }
             }
         }
-        const VkImageSubresourceRange range{VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
-        VkImageMemoryBarrier b = {VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER};
-        b.srcAccessMask = VK_ACCESS_MEMORY_WRITE_BIT;
-        b.dstAccessMask = VK_ACCESS_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
-        b.oldLayout = b.newLayout = VK_IMAGE_LAYOUT_GENERAL;
-        b.srcQueueFamilyIndex = b.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-        b.image = ff.image;
-        b.subresourceRange = range;
-        vkCmdPipelineBarrier(ff.cmd, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT, 0, 0, nullptr, 0, nullptr, 1, &b);
-        VkRenderPassBeginInfo rb = {VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO};
-        rb.renderPass = s.foreign_pass;
-        rb.framebuffer = ff.framebuffer;
-        rb.renderArea = {{0, 0}, ff.extent};
-        vkCmdBeginRenderPass(ff.cmd, &rb, VK_SUBPASS_CONTENTS_INLINE);
-        ImGui_ImplVulkan_RenderDrawData(dd, ff.cmd);
-        vkCmdEndRenderPass(ff.cmd);
-        b.srcAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
-        b.dstAccessMask = VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT;
-        vkCmdPipelineBarrier(ff.cmd, VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, 0, 0, nullptr, 0, nullptr, 1, &b);
+        if (s.foreign_post.is_hdr10() && s.foreign_post.ui_pass() && s.foreign_post.ui_framebuffer()) {
+            const extras::HdrState hs = extras::hdr_state();
+            s.foreign_post.begin_ui(ff.cmd);
+            VkRenderPassBeginInfo rb = {VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO};
+            rb.renderPass = s.foreign_post.ui_pass();
+            rb.framebuffer = s.foreign_post.ui_framebuffer();
+            rb.renderArea = {{0, 0}, ff.extent};
+            VkClearValue clear{};
+            rb.clearValueCount = 1;
+            rb.pClearValues = &clear;
+            vkCmdBeginRenderPass(ff.cmd, &rb, VK_SUBPASS_CONTENTS_INLINE);
+            ImGui_ImplVulkan_RenderDrawData(dd, ff.cmd);
+            vkCmdEndRenderPass(ff.cmd);
+            s.foreign_post.composite_ui(ff.cmd, ff.image, ff.framebuffer, ff.extent, hs.paper_white_nits, hs.peak_nits);
+        } else {
+            const VkImageSubresourceRange range{VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+            VkImageMemoryBarrier b = {VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER};
+            b.srcAccessMask = VK_ACCESS_MEMORY_WRITE_BIT;
+            b.dstAccessMask = VK_ACCESS_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
+            b.oldLayout = b.newLayout = VK_IMAGE_LAYOUT_GENERAL;
+            b.srcQueueFamilyIndex = b.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+            b.image = ff.image;
+            b.subresourceRange = range;
+            vkCmdPipelineBarrier(ff.cmd, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT, 0, 0, nullptr, 0, nullptr, 1, &b);
+            VkRenderPassBeginInfo rb = {VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO};
+            rb.renderPass = s.foreign_pass;
+            rb.framebuffer = ff.framebuffer;
+            rb.renderArea = {{0, 0}, ff.extent};
+            vkCmdBeginRenderPass(ff.cmd, &rb, VK_SUBPASS_CONTENTS_INLINE);
+            ImGui_ImplVulkan_RenderDrawData(dd, ff.cmd);
+            vkCmdEndRenderPass(ff.cmd);
+            b.srcAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
+            b.dstAccessMask = VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT;
+            vkCmdPipelineBarrier(ff.cmd, VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, 0, 0, nullptr, 0, nullptr, 1, &b);
+        }
     } else if (hdr_frame) {
         // HDR: the overlay goes into the cleared RGBA8 target, then the composite maps it onto the swapchain image (UI white = paper white)
         const extras::HdrState hs = extras::hdr_state();
@@ -1995,6 +2013,14 @@ void Overlay::draw_foreign(const ForeignDevice& d, const ForeignFrame& f) {
             s.foreign_failed = true;
             return;
         }
+        const bool post_ok = s.foreign_post.init(d.physical, d.device, f.format);
+        if (!post_ok && extras::foreign_is_hdr10(f.format)) {
+            NXLOG_E(kTag, "overlay: foreign HDR10 post-process init failed: no overlay");
+            vkDestroyRenderPass(d.device, s.foreign_pass, nullptr);
+            s.foreign_pass = VK_NULL_HANDLE;
+            s.foreign_failed = true;
+            return;
+        }
         std::lock_guard<std::mutex> lk(s.mu);
         ImGuiContext* prev = ImGui::GetCurrentContext();
         ImGui::SetCurrentContext(s.imgui);
@@ -2008,13 +2034,14 @@ void Overlay::draw_foreign(const ForeignDevice& d, const ForeignFrame& f) {
         ii.DescriptorPoolSize = 16;
         ii.MinImageCount = 2;
         ii.ImageCount = 8;   // vertex buffers come back after 8 frames: more than n2den has in flight
-        ii.PipelineInfoMain.RenderPass = s.foreign_pass;
+        ii.PipelineInfoMain.RenderPass = (s.foreign_post.is_hdr10() && s.foreign_post.ui_pass()) ? s.foreign_post.ui_pass() : s.foreign_pass;
         ii.PipelineInfoMain.MSAASamples = VK_SAMPLE_COUNT_1_BIT;
         ii.CheckVkResultFn = [](VkResult r) { if (r != VK_SUCCESS) NXLOG_E(kTag, "ImGui Vulkan call failed (%d)", static_cast<int>(r)); };
         const bool ok = ImGui_ImplVulkan_Init(&ii);
         ImGui::SetCurrentContext(prev);
         if (!ok) {
             NXLOG_E(kTag, "overlay: ImGui_ImplVulkan_Init on the presenting device failed: no overlay");
+            s.foreign_post.shutdown();
             vkDestroyRenderPass(d.device, s.foreign_pass, nullptr);
             s.foreign_pass = VK_NULL_HANDLE;
             s.foreign_failed = true;
@@ -2023,9 +2050,15 @@ void Overlay::draw_foreign(const ForeignDevice& d, const ForeignFrame& f) {
         s.foreign_device = d.device;
         s.foreign_format = f.format;
         s.backend_ready = true;
-        NXLOG_I(kTag, "overlay drawing into the presented frames (%ux%u, format %d)", f.extent.width, f.extent.height, static_cast<int>(f.format));
+        const extras::HdrState cur_hs = extras::hdr_state();
+        const extras::HdrState resolved_hs = extras::resolve_foreign_hdr_state(
+            extras::settings().hdr, f.format, cur_hs.display_hdr, cur_hs.display_peak_nits, cur_hs.display_sdr_white_nits);
+        extras::hdr_set_state(resolved_hs);
+        NXLOG_I(kTag, "overlay drawing into the presented frames (%ux%u, format %d, output %s)",
+                f.extent.width, f.extent.height, static_cast<int>(f.format), extras::output_kind_name(resolved_hs.output));
     }
     s.foreign_lock = d.lock_queue;
+    s.foreign_post.apply(f.cmd, f.image, f.framebuffer, f.extent, d.lock_queue);
     FrameInfo fi;
     fi.cmd = f.cmd;
     fi.image = f.image;
@@ -2044,6 +2077,7 @@ void Overlay::release_foreign() {
     ImGui::SetCurrentContext(s.imgui);
     ImGui_ImplVulkan_Shutdown();   // its textures come back as WantCreate on the next device
     ImGui::SetCurrentContext(prev);
+    s.foreign_post.shutdown();
     if (s.foreign_pass != VK_NULL_HANDLE) vkDestroyRenderPass(s.foreign_device, s.foreign_pass, nullptr);
     s.foreign_pass = VK_NULL_HANDLE;
     s.foreign_device = VK_NULL_HANDLE;

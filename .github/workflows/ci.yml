@@ -183,11 +183,11 @@ jobs:
             "-DNXRT_LIBVPX_ROOT=C:/vcpkg/installed/x64-windows-static"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-      - name: Build runtime and nxrt_tests
+      - name: Build runtime and tests
         if: steps.changes.outputs.run == 'true'
         shell: pwsh
         run: |
-          cmake --build build/ci --target nxrt_tests
+          cmake --build build/ci --target nxrt_tests nxrt_gfx_tests
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Run pure-CPU runtime unit tests (nxrt_tests)
@@ -196,6 +196,15 @@ jobs:
         run: |
           & build/ci/nxrt_tests.exe
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Run pure-CPU gfx unit tests (nxrt_gfx_tests)
+        if: steps.changes.outputs.run == 'true'
+        shell: pwsh
+        run: |
+          foreach ($g in 'foreign_post', 'hdr_math', 'play_config', 'play_hints', 'play_ui') {
+            & build/ci/nxrt_gfx_tests.exe $g
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
 
       - name: Configure xc2_rt (release DLL)
         if: steps.changes.outputs.run == 'true'
