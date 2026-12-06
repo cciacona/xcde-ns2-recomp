@@ -1314,7 +1314,11 @@ public:
             }
             s.fps = st.fps;
         } else if (nvn::n2den::active()) {
-            s.present_mode = nvn::n2den::get_setting("use_vsync");
+            const std::string vs = nvn::n2den::get_setting("use_vsync");
+            s.present_mode = vs == "Mailbox" ? "mailbox"
+                           : vs == "Immediate" ? "immediate"
+                           : (vs == "Fifo" || vs == "FifoRelaxed") ? "fifo"
+                           : "-";
             const uint64_t now = now_ns();
             const uint64_t frames = st.boundary_frames.load(std::memory_order_relaxed);
             std::lock_guard<std::mutex> lk(st.st_mu);
