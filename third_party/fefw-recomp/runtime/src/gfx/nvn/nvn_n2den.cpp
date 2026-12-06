@@ -37,6 +37,8 @@
 #include "nxrt/memory.h"
 #include "nxrt/nvn.h"
 #include "nxrt/overlay.h"
+#include "nxrt/play.h"
+#include "nxrt/svc.h"
 #include "nxrt/tt.h"
 
 namespace nxrt::nvn::n2den {
@@ -176,12 +178,15 @@ void ApplyConfiguredSettings() {
     struct Map { const char* ini; const char* setting; const char* fallback; const char* const* from; const char* const* to; int n; };
     static const char* const kUpFrom[] = {"console", "dlss", "fsr3", "fsr1", "off"};
     static const char* const kUpTo[] = {"Auto", "Dlss", "Fsr3", "Fsr1", "Copy"};
+    static const char* const kResFrom[] = {"1x", "1.5x", "2x"};
+    static const char* const kResTo[] = {"Res1X", "Res3_2X", "Res2X"};
     static const char* const kFilterFrom[] = {"bilinear", "bicubic", "lanczos", "fsr", "sgsr", "area"};
     static const char* const kFilterTo[] = {"Bilinear", "Bicubic", "Lanczos", "Fsr", "Sgsr", "Area"};
     static const char* const kVsyncFrom[] = {"mailbox", "fifo", "immediate"};
     static const char* const kVsyncTo[] = {"Mailbox", "Fifo", "Immediate"};
     static const Map kMaps[] = {
         {"upscaler", "nvn_upscaler", "console", kUpFrom, kUpTo, 5},
+        {"resolution_scale", "resolution_setup", "1x", kResFrom, kResTo, 3},
         {"window_filter", "scaling_filter", "bilinear", kFilterFrom, kFilterTo, 6},
         {"vsync", "use_vsync", "mailbox", kVsyncFrom, kVsyncTo, 3},
     };
@@ -230,6 +235,8 @@ std::atomic<uint64_t> g_presented{0};
 // The play overlay over n2den's frames (n2den's replay thread).
 void OverlayRecord(void* user, const N2denNvnhle::OverlayDevice& d, const N2denNvnhle::OverlayFrame& f) {
     g_presented.fetch_add(1, std::memory_order_relaxed);
+    nxrt::diag_frame_tick();
+    nxrt::play::note_presented_frame();
     gfx::Overlay::ForeignDevice fd;
     fd.instance = static_cast<VkInstance>(d.instance);
     fd.physical = static_cast<VkPhysicalDevice>(d.physical);
@@ -454,7 +461,7 @@ LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l) {
         // First start: the splash shows only while the game is paused (the user saw "Preparing pipelines" over a playing
         // opening film): while NVN-HLE holds the game at its present, or while the game presented fewer than 3 frames in
         // the last second (before its first frame, or stalled on pipelines). It hides once the game has presented for a second.
-        if (rd.holding) nxrt::diag_progress();   // the game waits at its present on purpose: not a freeze
+        if (rd.holding || rd.stall_active || pending > 0) nxrt::diag_progress();   // waiting at present or compiling pipelines: not a freeze
         bool presenting = false;
         if (g_ready.size() >= 2) {
             size_t k = g_ready.size() - 1;
@@ -624,9 +631,11 @@ bool start(const StartDesc& desc, std::string* error) {
         return false;
     }
     g_active.store(true, std::memory_order_release);
+    nxrt::svc_set_vamm_retain_pages(true);
     set_proc_resolver(&Resolve);
     NXLOG_I(kTag, "n2den NVN-HLE started: %zu NVN functions, %ux%u", N2denNvnhle::FunctionCount(), desc.width, desc.height);
-    NXLOG_I(kTag, "NVN-HLE settings: upscaler %s, window scaler %s, vsync %s, DLSS model %s", N2denNvnhle::GetSetting("nvn_upscaler").c_str(),
+    NXLOG_I(kTag, "NVN-HLE settings: upscaler %s, scale %s, window scaler %s, vsync %s, DLSS model %s",
+            N2denNvnhle::GetSetting("nvn_upscaler").c_str(), N2denNvnhle::GetSetting("resolution_setup").c_str(),
             N2denNvnhle::GetSetting("scaling_filter").c_str(), N2denNvnhle::GetSetting("use_vsync").c_str(),
             std::getenv("EDEN_NX2_DLSS_PRESET") ? std::getenv("EDEN_NX2_DLSS_PRESET") : "K");
     debug::maybe_start();
@@ -635,6 +644,7 @@ bool start(const StartDesc& desc, std::string* error) {
 
 void stop() {
     if (!g_active.exchange(false)) return;
+    nxrt::svc_set_vamm_retain_pages(false);
     debug::stop();
     splash::Close();
     set_proc_resolver(nullptr);

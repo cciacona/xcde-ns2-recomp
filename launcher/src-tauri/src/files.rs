@@ -274,7 +274,14 @@ pub fn clean_items(game_dir: &Path, nup: &Path, repo_build: Option<&Path>, linke
     if let Ok(rd) = fs::read_dir(game_dir) {
         logs.extend(rd.flatten().map(|e| e.path()).filter(|p| {
             let n = p.file_name().map(|n| n.to_string_lossy().to_lowercase()).unwrap_or_default();
-            p.is_file() && (n.ends_with(".dmp") || n == "fefw_fatal.txt" || n.starts_with("crash"))
+            p.is_file()
+                && (n.ends_with(".dmp")
+                    || n == "xcde_fatal.txt"
+                    || n == "xcde_crash.txt"
+                    || n == "xcde_freeze.txt"
+                    || n == "xcde_devicelost.txt"
+                    || n == "fefw_fatal.txt"
+                    || n.starts_with("crash"))
         }));
     }
     add("logs", logs, None);

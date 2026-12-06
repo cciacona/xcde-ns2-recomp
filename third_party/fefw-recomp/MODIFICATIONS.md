@@ -21,6 +21,8 @@ This directory is a **modified fork** of `Goldoire/fefw-recomp` (the original Gi
 
 | `file` | date | change |
 |---|---|---|
+| `runtime/include/nxrt/svc.h`, `runtime/src/kernel/svc_memory.cpp`, `runtime/tests/test_svc_memory.cpp` | 2026-12-06 | add VAMM host page retention (`vamm_retain_pages` / `svc_set_vamm_retain_pages`), release retained granules/runs on `alias_alloc`, fix `vm_set` ordering before `VirtualFree`/`release_later`/`alias_free`, and add unit tests |
+| `runtime/src/gfx/nvn/nvn_n2den.cpp`, `runtime/src/gfx/play/play_ui.cpp` | 2026-12-06 | wire `[nvnhle] resolution_scale` (`Res1X`/`Res3_2X`/`Res2X`) in runtime and F1 menu, toggle `svc_set_vamm_retain_pages`, tick `diag_frame_tick()` and `play::note_presented_frame()` in `OverlayRecord`, and report splash pipeline stall progress |
 | `runtime/src/kernel/svc_thread.cpp` | 2026-12-06 | remove hard-coded `0x750092ccf0` dereference in `svc_get_thread_priority` invalid-handle log (`xc2-ns2-recomp` `94171c7`) |
 | `runtime/include/nxrt/dispatch.h`, `runtime/src/mem/memory.cpp`, `runtime/src/services/audio_out.cpp`, `runtime/tests/test_*.cpp` | 2026-12-06 | bound `heap_touch_locked` by `g_guest_hi` and update test/comment expectations (`xc2-ns2-recomp` `9b77a4b`) |
 | `runtime/include/nxrt/tl_counts.h`, `runtime/src/core/nxmodule.cpp`, `runtime/src/kernel/svc.cpp`, `runtime/tests/test_tl_counts.cpp` | 2026-12-06 | add per-thread `TlCounts` counters for hot imports and SVCs (`xc2-ns2-recomp` `20bcb3b`) |

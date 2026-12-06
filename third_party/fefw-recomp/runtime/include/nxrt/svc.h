@@ -60,6 +60,8 @@ uint64_t svc_heap_extend(uint64_t bytes);
 // mapped module images and a fixed overhead (the kernel's resource limit). Default 0xCD500000 (a console application's pool);
 // [memory] app_memory_mb overrides.
 uint64_t svc_total_memory();
+// Keep unmapped MapPhysicalMemory host allocations committed until unmapped ranges are reused or replaced (NVN-HLE).
+void svc_set_vamm_retain_pages(bool enable);
 
 // Helper for handlers.
 inline void svc_ret(::Ctx* c, uint32_t rc) { c->x[0] = rc; }

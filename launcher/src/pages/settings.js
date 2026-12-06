@@ -4,7 +4,7 @@ import { fileDetail } from '../rusttext.js';
 
 /*
  * Settings schema. Every key is described in runtime/docs/CONFIG.md.
- *   file: "game" (fefw.ini), "controls" (controls.ini, written by the game on its first start) or "config" (the launcher's own options)
+ *   file: "game" (nxrt.ini), "controls" (controls.ini, written by the game on its first start) or "config" (the launcher's own options)
  * Types: select, toggle, size, autonum, range, path, text, number, language. A toggle with `on` / `off` writes those words
  * instead of 1 / 0 (`off`, 0, false or no read as off, anything else as on).
  * Text is a key into src/locales: `label` and `hint` are always translated, and an option name that contains a dot is a key
@@ -35,6 +35,9 @@ const SECTIONS = [
         hint: 'settings.nhUpscaler.hint',
         // the DLSS files (NVIDIA's Streamline, downloaded here) while DLSS can run
         status: 'dlss', showStatus: (m) => m.nh_upscaler === 'console' || m.nh_upscaler === 'dlss' },
+      { id: 'nh_res_scale', type: 'select', label: 'settings.nhResScale.label', sec: 'nvnhle', key: 'resolution_scale', def: '1x',
+        options: [['1x', 'settings.nhResScale.x1'], ['1.5x', '1.5x'], ['2x', '2x']],
+        hint: 'settings.nhResScale.hint' },
       { id: 'nh_model', type: 'select', label: 'settings.nhModel.label', sec: 'nvnhle', key: 'dlss_model', def: 'K',
         options: [['K', 'settings.nhModel.k'], ['J', 'J'], ['L', 'L'], ['M', 'M'], ['default', 'settings.nhModel.default']],
         hint: 'settings.nhModel.hint' },
@@ -45,6 +48,10 @@ const SECTIONS = [
       { id: 'nh_vsync', type: 'select', label: 'settings.nhVsync.label', sec: 'nvnhle', key: 'vsync', def: 'mailbox',
         options: [['mailbox', 'settings.nhVsync.mailbox'], ['fifo', 'settings.nhVsync.fifo'], ['immediate', 'settings.nhVsync.immediate']],
         hint: 'settings.nhVsync.hint' },
+      { id: 'nh_fps', type: 'select', label: 'settings.nhFps.label', sec: 'xcde', key: 'fps', def: '60',
+        options: [['60', 'settings.nhFps.fps60'], ['90', '90 fps'], ['120', '120 fps'], ['144', '144 fps'],
+          ['165', '165 fps'], ['240', '240 fps'], ['0', 'settings.nhFps.unlocked']],
+        hint: 'settings.nhFps.hint' },
     ],
   },
   {
@@ -195,7 +202,7 @@ export async function render(el, ctx) {
         </div>
         ${status.state === 'running' ? `<div class="banner warn">${icon('triangle-alert')}<div>${esc(t('settings.gameRunning'))}</div></div>` : ''}
         ${!data.controls_exists ? `<div class="banner info">${icon('info')}<div>${esc(t('settings.noControlsBefore'))}<code>${esc(data.game_dir)}</code>${esc(t('settings.noControlsAfter'))}</div></div>` : ''}
-        ${SECTIONS.map((s) => `<div class="card"><h2>${icon(s.icon)}${esc(t(s.title))}</h2>${s.fields.map((f) => fieldHtml({ ...f, file: s.file })).join('')}</div>`).join('')}
+        ${SECTIONS.map((s) => `<div class="card"><h2>${icon(s.icon)}${esc(t(s.title))}</h2>${s.fields.map((f) => fieldHtml({ ...f, file: f.file || s.file })).join('')}</div>`).join('')}
         <div class="savebar">
           <span class="dim">${esc(barText(n))}</span>
           <div class="row">

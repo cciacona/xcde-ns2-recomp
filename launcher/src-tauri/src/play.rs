@@ -10,7 +10,7 @@ use std::time::{Duration, SystemTime};
 use tauri::{AppHandle, Emitter, Manager};
 
 /// Files the launcher may open for the player, by name, inside the run folder (the runtime writes the reports next to the log).
-pub const REPORT_FILES: [&str; 4] = ["fefw_crash.txt", "fefw_freeze.txt", "fefw_fatal.txt", "fefw.log"];
+pub const REPORT_FILES: [&str; 5] = ["xcde_crash.txt", "xcde_freeze.txt", "xcde_fatal.txt", "xcde_devicelost.txt", "nxrt.log"];
 
 #[derive(Serialize, Clone, Default)]
 pub struct ReportFile {
@@ -132,7 +132,7 @@ fn pick_proton(libs: &[PathBuf]) -> Option<PathBuf> {
 }
 
 /// Steam's Proton as runner words: the Steam Linux Runtime's entry point around it when its toolmanifest.vdf asks for one (as Steam
-/// starts a game), and STEAM_COMPAT_* set. The prefix is ~/.local/share/fefw-recomp/proton.
+/// starts a game), and STEAM_COMPAT_* set. The prefix is ~/.local/share/xcde-recomp/proton.
 fn steam_proton() -> Option<Vec<String>> {
     let (root, libs) = steam_libraries()?;
     let pdir = pick_proton(&libs)?;
@@ -141,7 +141,7 @@ fn steam_proton() -> Option<Vec<String>> {
         .map(PathBuf::from)
         .filter(|p| p.is_absolute())
         .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".local/share")))?
-        .join("fefw-recomp/proton");
+        .join("xcde-recomp/proton");
     std::fs::create_dir_all(&data).ok()?;
     let mut w = vec![format!("STEAM_COMPAT_DATA_PATH={}", s(&data)), format!("STEAM_COMPAT_CLIENT_INSTALL_PATH={}", s(&root))];
     let manifest = std::fs::read_to_string(pdir.join("toolmanifest.vdf")).unwrap_or_default();
@@ -241,6 +241,9 @@ const XCDE_GRAPHICS_DEFAULTS: &[(&str, &str)] = &[
     ("EDEN_NX2_NVN_FEEDBACK_REUSE_PROGRAM", "1"),
     ("EDEN_NX2_NVN_HMMA_DIRECT", "1"),
     ("EDEN_NX2_NVN_HMMA_INLINE", "1"),
+    ("EDEN_NX2_EMBED_WRITE_WATCH", "1"),
+    ("NXRT_MEMORY_VAMM_WW_RUNS", "1"),
+    ("NXRT_MEMORY_VAMM_RETAIN_PAGES", "1"),
 ];
 
 fn apply_xcde_graphics_defaults(command: &mut Command, launch_env: &[(String, String)]) {
@@ -291,10 +294,14 @@ pub fn package_command(dir: &Path, exe: &Path) -> Command {
     if let Some(lang) = ini_value(dir, "system", "language") {
         c.env("NXRT_SYSTEM_LANGUAGE", lang);
     }
-    // launch.env locks NXRT_XC2_FPS=60 and NXRT_NVN_PRESENT_INTERVAL_HZ=60 by default; let [xc2] fps = 0/30 win here.
-    let (xc2_fps, present_hz) = fps_env_for_dir(dir);
-    c.env("NXRT_XC2_FPS", xc2_fps)
-        .env("NXRT_NVN_PRESENT_INTERVAL_HZ", present_hz);
+    // [xcde] fps controls xc2_boot's frame limiter (default 60) and NVN-HLE's display pace (EDEN_NX2_DISPLAY_HZ).
+    let (xcde_fps, display_hz) = fps_env_for_dir(dir);
+    c.env("NXRT_XCDE_FPS", xcde_fps);
+    if let Some(hz) = display_hz {
+        if !set_by_setup("EDEN_NX2_DISPLAY_HZ") {
+            c.env("EDEN_NX2_DISPLAY_HZ", hz);
+        }
+    }
     // XC:DE: the setup engine (tools/setup/xcde_setup.py) puts program 0's RomFS at <run folder>/romfs and the add-on at
     // <run folder>/dlc/<title id>/romfs.
     // ... unless setup wrote where the data really is (a game folder on a drive that cannot hold links, exFAT or FAT32, reads
@@ -366,11 +373,10 @@ pub fn start(app: &AppHandle, p: &crate::setup::Paths, launcher_dir: &Path, mini
         // leading NAME=value words are environment variables, as in a shell (there is none in between here)
         let n = runner.iter().take_while(|w| w.split_once('=').is_some_and(|(k, _)| !k.is_empty() && !k.contains('/'))).count();
         let (assign, _words) = runner.split_at(n);
-            let fps_flag = if fps_env_for_dir(&dir).1 == "30" { "-30" } else { "-60" };
         let mut cmd = match &script {
             Some(script) => {
                 let mut c = Command::new("cmd.exe");
-                c.args(["/d", "/c"]).arg(script).arg(fps_flag);
+                c.args(["/d", "/c"]).arg(script);
                 c
             }
             None => package_command(&dir, &exe),
@@ -428,20 +434,20 @@ pub fn start(app: &AppHandle, p: &crate::setup::Paths, launcher_dir: &Path, mini
             fill_missing_shaders(&dir);
         }
         let files = report_files(&dir, started);
-        let crash_file = files.iter().any(|f| f.fresh && f.name != "fefw.log");
+        let crash_file = files.iter().any(|f| f.fresh && f.name != "nxrt.log");
         let crashed = crash_file || code.map_or(true, |c| c != 0);
-        // Code 4 is both the CPU check's exit and the crash handler's: only a fresh fefw_fatal.txt means the processor (#82).
-        // fefw_fatal.txt is also written for other problems found before the game starts (the game's files cannot be read, #142):
+        // Code 4 is both the CPU check's exit and the crash handler's: only a fresh xcde_fatal.txt means the processor (#82).
+        // xcde_fatal.txt is also written for other problems found before the game starts (the game's files cannot be read, #142):
         // those show its explanation, after its first line
         let fatal_text = files
             .iter()
-            .any(|f| f.fresh && f.name == "fefw_fatal.txt")
-            .then(|| std::fs::read_to_string(dir.join("fefw_fatal.txt")).unwrap_or_default());
-        let cpu_fatal = fatal_text.as_deref().is_some_and(|t| t.is_empty() || t.starts_with("fefw cannot start on this processor"));
+            .any(|f| f.fresh && f.name == "xcde_fatal.txt")
+            .then(|| std::fs::read_to_string(dir.join("xcde_fatal.txt")).unwrap_or_default());
+        let cpu_fatal = fatal_text.as_deref().is_some_and(|t| t.is_empty() || t.contains("cannot start on this processor"));
         let mut other_fatal = fatal_text.filter(|_| !cpu_fatal).map(|t| fatal_message(&t)).filter(|m| !m.is_empty());
         // a crash report that starts with the cause the game found beforehand (an incomplete dump, #64)
-        if other_fatal.is_none() && files.iter().any(|f| f.fresh && f.name == "fefw_crash.txt") {
-            other_fatal = likely_cause(&std::fs::read_to_string(dir.join("fefw_crash.txt")).unwrap_or_default());
+        if other_fatal.is_none() && files.iter().any(|f| f.fresh && f.name == "xcde_crash.txt") {
+            other_fatal = likely_cause(&std::fs::read_to_string(dir.join("xcde_crash.txt")).unwrap_or_default());
         }
         let message = match (&wait_err, code) {
             (Some(e), _) => format!("Lost track of xcde.exe: {e}"),
@@ -449,8 +455,8 @@ pub fn start(app: &AppHandle, p: &crate::setup::Paths, launcher_dir: &Path, mini
             (None, Some(_)) if other_fatal.is_some() => other_fatal.unwrap_or_default(),
             (None, Some(4)) if cpu_fatal => match crate::cpu::build_variant() {
                 // xcde.exe was built for another processor (the folder moved, the processor changed): Set up builds the one for this
-                Some(_) => "xcde.exe stopped before the game started: it was built for a processor with features this one lacks (fefw_fatal.txt says which). Run Set up again: it builds the version of the game for this processor.".to_string(),
-                None => "xcde.exe stopped before the game started: this processor lacks CMPXCHG16B, SSE4.2 or POPCNT, which the game needs (an Intel Core i3 / i5 / i7 of 2008 or an AMD FX of 2011, or newer). fefw_fatal.txt says which.".to_string(),
+                Some(_) => "xcde.exe stopped before the game started: it was built for a processor with features this one lacks (xcde_fatal.txt says which). Run Set up again: it builds the version of the game for this processor.".to_string(),
+                None => "xcde.exe stopped before the game started: this processor lacks CMPXCHG16B, SSE4.2 or POPCNT, which the game needs (an Intel Core i3 / i5 / i7 of 2008 or an AMD FX of 2011, or newer). xcde_fatal.txt says which.".to_string(),
             },
             (None, Some(c)) => format!("xcde.exe exited with code {} (0x{:08X}).", c, c as u32),
             (None, None) => "xcde.exe was ended by the system.".to_string(),
@@ -474,18 +480,19 @@ fn ini_value(dir: &Path, section: &str, key: &str) -> Option<String> {
     (!trimmed.is_empty()).then(|| trimmed.to_string())
 }
 
-/// Maps [xc2] fps in nxrt.ini to (NXRT_XC2_FPS, NXRT_NVN_PRESENT_INTERVAL_HZ).
-fn fps_env_for_dir(dir: &Path) -> (String, String) {
-    match ini_value(dir, "xc2", "fps").as_deref() {
-        Some("0") | Some("30") => ("0".into(), "30".into()),
+/// Maps [xcde] fps in nxrt.ini to (NXRT_XCDE_FPS, optional EDEN_NX2_DISPLAY_HZ override).
+fn fps_env_for_dir(dir: &Path) -> (String, Option<String>) {
+    match ini_value(dir, "xcde", "fps").as_deref() {
+        Some("0") => ("0".into(), Some("0".into())),
         Some(v) => match v.parse::<u32>() {
-            Ok(n) if (31..=240).contains(&n) => {
+            Ok(60) => ("60".into(), None),
+            Ok(n) if (61..=240).contains(&n) => {
                 let s = n.to_string();
-                (s.clone(), s)
+                (s.clone(), Some(s))
             }
-            _ => ("60".into(), "60".into()),
+            _ => ("60".into(), None),
         },
-        None => ("60".into(), "60".into()),
+        None => ("60".into(), None),
     }
 }
 
@@ -704,20 +711,22 @@ mod tests {
     }
 
     #[test]
-    fn ini_fps_maps_to_30_or_60_hz() {
-        let dir = std::env::temp_dir().join(format!("xc2-play-fps-{}", std::process::id()));
+    fn ini_fps_maps_to_xcde_and_display_hz() {
+        let dir = std::env::temp_dir().join(format!("xcde-play-fps-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let ini = dir.join(crate::settings::GAME_INI);
-        assert_eq!(fps_env_for_dir(&dir), ("60".into(), "60".into()));
-        std::fs::write(&ini, "[xc2]\nfps = 0\n").unwrap();
-        assert_eq!(fps_env_for_dir(&dir), ("0".into(), "30".into()));
-        std::fs::write(&ini, "[xc2]\nfps = 30\n").unwrap();
-        assert_eq!(fps_env_for_dir(&dir), ("0".into(), "30".into()));
-        std::fs::write(&ini, "[xc2]\nfps = 90\n").unwrap();
-        assert_eq!(fps_env_for_dir(&dir), ("90".into(), "90".into()));
-        std::fs::write(&ini, "[xc2]\nfps = 120\n").unwrap();
-        assert_eq!(fps_env_for_dir(&dir), ("120".into(), "120".into()));
+        assert_eq!(fps_env_for_dir(&dir), ("60".into(), None));
+        std::fs::write(&ini, "[xcde]\nfps = 0\n").unwrap();
+        assert_eq!(fps_env_for_dir(&dir), ("0".into(), Some("0".into())));
+        std::fs::write(&ini, "[xcde]\nfps = 60\n").unwrap();
+        assert_eq!(fps_env_for_dir(&dir), ("60".into(), None));
+        std::fs::write(&ini, "[xcde]\nfps = 90\n").unwrap();
+        assert_eq!(fps_env_for_dir(&dir), ("90".into(), Some("90".into())));
+        std::fs::write(&ini, "[xcde]\nfps = 120\n").unwrap();
+        assert_eq!(fps_env_for_dir(&dir), ("120".into(), Some("120".into())));
+        std::fs::write(&ini, "[xcde]\nfps = 240\n").unwrap();
+        assert_eq!(fps_env_for_dir(&dir), ("240".into(), Some("240".into())));
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

@@ -468,3 +468,63 @@ NXTEST(svc_call_count_counts_memory_calls) {
     CHECK_EQ(nxrt::svc_call_count(0x01) - before, 2ull);
     teardown();
 }
+
+NXTEST(map_physical_memory_retain_keeps_host_commit_and_zeroes_on_remap) {
+    setup();
+    nxrt::svc_set_vamm_retain_pages(true);
+    const uint64_t addr = mem::kAliasBase + 0x80000;
+    CHECK_EQ(svc(0x2C, addr, 0x2000).rc, 0u);
+    *word_at(addr) = 0xCAFEBABEu;
+    *word_at(addr + kPg) = 0xDEAD1234u;
+    CHECK_EQ(svc(0x2D, addr, 0x2000).rc, 0u);
+
+    // Guest sees kTypeFree while host pages stay MEM_COMMIT so async GPU readers do not fault.
+    CHECK_EQ(query(addr).type, kTypeFree);
+    MEMORY_BASIC_INFORMATION mbi{};
+    CHECK_EQ(VirtualQuery(reinterpret_cast<const void*>(addr), &mbi, sizeof mbi), sizeof mbi);
+    CHECK_EQ(mbi.State, static_cast<DWORD>(MEM_COMMIT));
+
+    // Remapping the retained pages zeroes them and restores kTypeAlias.
+    CHECK_EQ(svc(0x2C, addr, 0x2000).rc, 0u);
+    CHECK_EQ(query(addr).type, kTypeAlias);
+    CHECK_EQ(*word_at(addr), 0u);
+    CHECK_EQ(*word_at(addr + kPg), 0u);
+    CHECK_EQ(svc(0x2D, addr, 0x2000).rc, 0u);
+    teardown();
+}
+
+NXTEST(map_physical_memory_retain_partial_unmap_preserves_siblings) {
+    setup();
+    nxrt::svc_set_vamm_retain_pages(true);
+    const uint64_t addr = mem::kAliasBase + 0xA0000;
+    CHECK_EQ(svc(0x2C, addr, 0x2000).rc, 0u);
+    *word_at(addr) = 0x11112222u;
+    *word_at(addr + kPg) = 0x33334444u;
+
+    CHECK_EQ(svc(0x2D, addr, kPg).rc, 0u);
+    CHECK_EQ(query(addr).type, kTypeFree);
+    CHECK_EQ(query(addr + kPg).type, kTypeAlias);
+    CHECK_EQ(*word_at(addr + kPg), 0x33334444u);
+
+    CHECK_EQ(svc(0x2C, addr, kPg).rc, 0u);
+    CHECK_EQ(query(addr).type, kTypeAlias);
+    CHECK_EQ(*word_at(addr), 0u);
+    CHECK_EQ(*word_at(addr + kPg), 0x33334444u);
+    teardown();
+}
+
+NXTEST(map_shared_memory_replaces_retained_physical_granule) {
+    setup();
+    nxrt::svc_set_vamm_retain_pages(true);
+    const uint64_t addr = mem::kAliasBase + 0xC0000;
+    CHECK_EQ(svc(0x2C, addr, 0x2000).rc, 0u);
+    CHECK_EQ(svc(0x2D, addr, 0x2000).rc, 0u);
+    CHECK_EQ(query(addr).type, kTypeFree);
+
+    const auto sh = svc(0x50, 0, kPg, 3, 3);
+    CHECK_EQ(sh.rc, 0u);
+    CHECK_EQ(svc(0x13, sh.x1, addr, kPg, 3).rc, 0u);
+    CHECK_EQ(svc(0x14, sh.x1, addr, kPg).rc, 0u);
+    CHECK_EQ(query(addr).type, kTypeFree);
+    teardown();
+}

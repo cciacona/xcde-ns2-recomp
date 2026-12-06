@@ -98,6 +98,7 @@ GAME_ENV.update({
     # one per 64 KiB granule.
     "EDEN_NX2_EMBED_WRITE_WATCH": "1",
     "NXRT_MEMORY_VAMM_WW_RUNS": "1",
+    "NXRT_MEMORY_VAMM_RETAIN_PAGES": "1",
 })
 
 

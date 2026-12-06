@@ -178,7 +178,7 @@ pub fn ensure_play_paths(dir: &Path, p: &Paths) -> Result<(), String> {
     let path = dir.join(GAME_INI);
     let new = !path.exists();
     let mut ini = load(&path).unwrap_or_else(|| {
-        Ini::parse("; nxrt.ini: settings of the XC2 NS2 recomp runtime. The launcher writes the [fs] and [aoc] paths and the keys the settings page owns; every other line is left as it is.s.\n")
+        Ini::parse("; nxrt.ini: settings of the XC:DE NS2 recomp runtime. The launcher writes the [fs] and [aoc] paths and the keys the settings page owns; every other line is left as it is.\n")
     });
     let mut changed = new;
     let _ = fs::create_dir_all(p.mods());
@@ -214,7 +214,12 @@ pub fn ensure_play_paths(dir: &Path, p: &Paths) -> Result<(), String> {
         ini.set("upscale", "render_quality", "native");
         ini.set("upscale", "lock_render_size", "1");
         ini.set("hdr", "mode", "auto");
-        ini.set("xc2", "fps", "60");
+        ini.set("xcde", "fps", "60");
+        ini.set("nvnhle", "upscaler", "console");
+        ini.set("nvnhle", "resolution_scale", "1x");
+        ini.set("nvnhle", "dlss_model", "K");
+        ini.set("nvnhle", "window_filter", "bilinear");
+        ini.set("nvnhle", "vsync", "mailbox");
     }
     if changed {
         write_atomic(&path, &ini.to_text())?;
@@ -303,7 +308,12 @@ mod tests {
         assert_eq!(ini.get("dlss", "frame_gen").as_deref(), Some("0"));
         assert_eq!(ini.get("upscale", "render_quality").as_deref(), Some("native"));
         assert_eq!(ini.get("upscale", "lock_render_size").as_deref(), Some("1"));
-        assert_eq!(ini.get("xc2", "fps").as_deref(), Some("60"));
+        assert_eq!(ini.get("xcde", "fps").as_deref(), Some("60"));
+        assert_eq!(ini.get("nvnhle", "upscaler").as_deref(), Some("console"));
+        assert_eq!(ini.get("nvnhle", "resolution_scale").as_deref(), Some("1x"));
+        assert_eq!(ini.get("nvnhle", "dlss_model").as_deref(), Some("K"));
+        assert_eq!(ini.get("nvnhle", "window_filter").as_deref(), Some("bilinear"));
+        assert_eq!(ini.get("nvnhle", "vsync").as_deref(), Some("mailbox"));
         assert_eq!(ini.get("system", "language").as_deref(), Some("auto"));
     }
 }

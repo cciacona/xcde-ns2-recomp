@@ -250,19 +250,45 @@ def main():
     env_lines.append("platform   %s" % sys.platform)
     section(out_dir, "environment.txt", env_lines)
 
-    for name, src in (("run.log", log), ("frame-times.csv", csv)):
+    for name, src in (
+        ("run.log", log),
+        ("frame-times.csv", csv),
+        ("launch.env", os.path.join(ROOT, "launch.env")),
+        ("controls.ini", os.path.join(ROOT, "controls.ini")),
+        ("build.json", os.path.join(ROOT, "build.json")),
+    ):
         if src and os.path.isfile(src):
             with open(src, "rb") as a, open(os.path.join(out_dir, name), "wb") as b:
                 b.write(a.read())
 
-    # Include recent freeze / crash / device-lost dumps written beside the exe or install root.
+    # Include NVN-HLE's own log and a concise summary of errors/capabilities from it.
+    eden_log = os.path.join(ROOT, "user", "log", "eden_log.txt")
+    nvnhle_lines = []
+    if os.path.isfile(eden_log):
+        with open(eden_log, "rb") as a, open(os.path.join(out_dir, "eden_log.txt"), "wb") as b:
+            b.write(a.read())
+        with open(eden_log, encoding="utf-8", errors="ignore") as f:
+            raw_eden = [l.rstrip("\r\n") for l in f]
+        hits = [
+            l for l in raw_eden
+            if re.search(r"error|warn|fail|device|upscal|dlss|fsr|resolution|shader|pipeline|nvn", l, re.IGNORECASE)
+        ]
+        nvnhle_lines = hits[:60]
+        if raw_eden:
+            if nvnhle_lines:
+                nvnhle_lines.append("")
+            nvnhle_lines.append("--- tail (last %d lines) ---" % min(40, len(raw_eden)))
+            nvnhle_lines.extend(raw_eden[-40:])
+    section(out_dir, "nvnhle.txt", nvnhle_lines)
+
+    # Include recent freeze / crash / device-lost / fatal dumps written beside the exe or install root.
     dump_dirs = [ROOT]
     exe_dir = os.path.dirname(os.path.abspath(exe))
     if exe_dir and exe_dir != ROOT:
         dump_dirs.append(exe_dir)
     ref_time = os.path.getmtime(log) if os.path.isfile(log) else started
     stem = os.path.splitext(os.path.basename(exe))[0]   # the runtime names them <exe name>_freeze.txt and so on
-    for dname in [stem + suf for suf in ("_freeze.txt", "_crash.txt", "_devicelost.txt")]:
+    for dname in [stem + suf for suf in ("_freeze.txt", "_crash.txt", "_devicelost.txt", "_fatal.txt")]:
         for d in dump_dirs:
             cand = os.path.join(d, dname)
             if not os.path.isfile(cand):
@@ -280,7 +306,12 @@ features.txt       the capability lines the driver reported
 device-lost.txt    anything that says the device went away (empty is good)
 environment.txt    the exe, the ini, the shader cache, the toolchain
 frame-times.csv    one line per presented frame (only with --headless)
-<exe>_*.txt        freeze / crash / device-lost dumps from the run (when generated)
+eden_log.txt       NVN-HLE log from user/log/eden_log.txt (when present)
+nvnhle.txt         NVN-HLE errors, warnings, device/upscaler lines and log tail
+launch.env         setup environment overrides (when present)
+controls.ini       play/audio/mouse settings file (when present)
+build.json         package/build stamp metadata (when present)
+<exe>_*.txt        freeze / crash / device-lost / fatal dumps from the run (when generated)
 
 Attach the zip to the issue as-is. Nothing here is game data: it is the log, the settings and the timing.
 """ % stamp

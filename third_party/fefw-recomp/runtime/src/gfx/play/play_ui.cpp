@@ -1064,6 +1064,9 @@ void tab_graphics_nvnhle() {
     static const char* const kUpZh[] = {"主机原版 (游戏自带 DLSS)", "DLSS (替换全部超分)", "FSR 3.1 (任意显卡，AMD / Intel 推荐)", "FSR 1", "关闭 (双线性)"};
     static const char* const kUpEn[] = {"Console (the game's own DLSS)", "DLSS (replaces every upscaler)", "FSR 3.1 (any GPU; for AMD / Intel)", "FSR 1",
                                         "Off (bilinear)"};
+    static const char* const kResKeys[] = {"1x", "1.5x", "2x"};
+    static const char* const kResZh[] = {"1x (原生)", "1.5x", "2x"};
+    static const char* const kResEn[] = {"1x (native)", "1.5x", "2x"};
     static const char* const kModelKeys[] = {"K", "J", "L", "M", "default"};
     static const char* const kModelZh[] = {"K (Transformer，推荐)", "J", "L", "M", "驱动默认"};
     static const char* const kModelEn[] = {"K (transformer, recommended)", "J", "L", "M", "Driver default"};
@@ -1074,6 +1077,7 @@ void tab_graphics_nvnhle() {
     static const char* const kVsyncZh[] = {"Mailbox (低延迟，无撕裂)", "FIFO (开启)", "Immediate (关闭)"};
     static const char* const kVsyncEn[] = {"Mailbox (low latency, no tearing)", "FIFO (on)", "Immediate (off)"};
     static int up = nvnhle_index("upscaler", "console", kUpKeys, 5);
+    static int res_scale = nvnhle_index("resolution_scale", "1x", kResKeys, 3);
     static int model = nvnhle_index("dlss_model", "K", kModelKeys, 5);
     static int filter = nvnhle_index("window_filter", "bilinear", kFilterKeys, 6);
     static int vsync = nvnhle_index("vsync", "mailbox", kVsyncKeys, 3);
@@ -1089,6 +1093,12 @@ void tab_graphics_nvnhle() {
                     "itself where DLSS cannot run. FSR 1 / Off: no temporal upscaler.",
                     &up, kUpZh, kUpEn, 5, true)) {
         nvnhle_save("upscaler", kUpKeys[up]);
+    }
+    if (card_choice("nh_res_scale", "渲染分辨率倍率", "Resolution scale",
+                    "NVN-HLE 内部渲染倍率：1x 为原版，1.5x 与 2x 提高渲染分辨率（需要更多显存与 GPU 算力）。",
+                    "NVN-HLE internal resolution multiplier: 1x matches Switch 2, while 1.5x and 2x render higher at higher GPU cost.",
+                    &res_scale, kResZh, kResEn, 3, true)) {
+        nvnhle_save("resolution_scale", kResKeys[res_scale]);
     }
     if (!g_fps_section.empty()) {
         static const char* const kFpsKeys[] = {"60", "90", "120", "144", "165", "240", "0"};
