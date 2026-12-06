@@ -37,7 +37,12 @@ set(NXRT_BUILD_GFX ON CACHE BOOL "" FORCE)
 set(NXRT_BUILD_GAMES ON CACHE BOOL "" FORCE)
 set(NXRT_GAMES "xc2ns2" CACHE STRING "" FORCE)
 set(NXRT_TEST_GAME "xc2ns2" CACHE STRING "" FORCE)
-set(NXRT_RECOMP_INCLUDE "${XC2_ROOT}/third_party/nxrecomp/recomp/include" CACHE PATH "")
+if(EXISTS "${XC2_ROOT}/third_party/nxrecomp/recomp/include/nxrecomp/ctx.h")
+    set(_nxrt_default_recomp "${XC2_ROOT}/third_party/nxrecomp/recomp/include")
+else()
+    set(_nxrt_default_recomp "${FEFW}/recomp/include")
+endif()
+set(NXRT_RECOMP_INCLUDE "${_nxrt_default_recomp}" CACHE PATH "")
 
 # libvorbis (BSD-3): the movie player's sound (movie::AudioDecoder). Detected before the runtime's sources are configured, because
 # movie_adec.cpp is compiled there and needs the define and the include path.

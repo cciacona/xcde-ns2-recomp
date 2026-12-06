@@ -3,8 +3,22 @@
 // from the settings page; the sampler cache includes them in its key, so a change takes effect on the next draw without a restart.
 #pragma once
 #include <atomic>
+#include <cstdint>
 
 namespace nxrt::gfx {
+
+// Process-wide snapshot of the physical GPU chosen by Device::create(), kept header-light (no Vulkan headers)
+// so media/FFmpeg (nxrt) can read it without depending on nxrt_gfx (issues #63/#87).
+struct RenderGpuInfo {
+    int vulkan_index = -1;       // index in vkEnumeratePhysicalDevices (-1 before Device::create)
+    uint32_t vendor_id = 0;      // PCI vendor ID (0x10DE NVIDIA, 0x1002 AMD, 0x8086 Intel)
+    char name[256] = {};
+};
+void note_render_gpu_info(int index, uint32_t vendor_id, const char* name);
+RenderGpuInfo render_gpu_info();
+// Asynchronously prewarm the FFmpeg hardware video device (Vulkan Video / D3D11VA) once gfx::Device::create() has finished,
+// avoiding both the #42 driver-init race at t=0.001s and the ~100 ms cold-start hitch on the first cutscene.
+void prewarm_hwdec_async();
 
 struct Tuning {
     std::atomic<int> anisotropy{0};        // 0 = what the game's samplers ask for; 2, 4, 8, 16 = at least this much on every filtering sampler

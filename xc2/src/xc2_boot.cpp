@@ -323,7 +323,7 @@ bool g_show_errors_in_box = false;   // a direct start (direct_start::prepare) h
     std::fputc('\n', stderr);
     if (g_show_errors_in_box) ::MessageBoxA(nullptr, msg, "The game could not start", MB_OK | MB_ICONERROR);
     nxrt::log_flush();
-    std::exit(2);
+    std::_Exit(2);
 }
 
 bool file_exists(const std::string &p) {
@@ -440,6 +440,31 @@ void LiveInput::live(nxrt::hid::InputSnapshot &out) {
     const HWND fg = ::GetForegroundWindow();
     const bool focused = own && fg == own;
     const bool menu_blocked = nxrt::play::overlay_blocks_game();
+    // Log the measured frame clock rate once at 2 s and once at 10 s so scripted runs show the normalization period.
+    {
+        static int stage = 0;
+        static uint64_t clock0_ns = 0, clock0_frames = 0;
+        if (stage < 2) {
+            const nxrt::play::FrameClock c = nxrt::play::frame_clock();
+            if (c.ns != 0) {
+                if (clock0_ns == 0) {
+                    clock0_ns = c.ns;
+                    clock0_frames = c.frames;
+                } else {
+                    const uint64_t want = stage == 0 ? 2000000000ull : 8000000000ull;
+                    if (c.ns - clock0_ns > want && c.frames > clock0_frames) {
+                        const double s = static_cast<double>(c.ns - clock0_ns) * 1e-9;
+                        const double ms = s * 1000.0 / static_cast<double>(c.frames - clock0_frames);
+                        NXLOG_I("input", "frame clock: %llu frames in %.2f s = %.2f ms per frame (%.1f fps)",
+                                static_cast<unsigned long long>(c.frames - clock0_frames), s, ms, 1000.0 / ms);
+                        ++stage;
+                        clock0_ns = c.ns;
+                        clock0_frames = c.frames;
+                    }
+                }
+            }
+        }
+    }
     // Mouse camera: capture the pointer (relative mode, raw and unaccelerated counts) while the game has the focus and no
     // page is open, and turn the counts into right-stick deflection for this frame. The game's own camera curve runs on top,
     // which is why this drives the stick instead of a yaw angle. Off by default (as in Kirby): it locked the pointer in the
@@ -491,10 +516,46 @@ void LiveInput::live(nxrt::hid::InputSnapshot &out) {
             acc_x += d.dx;
             acc_y += d.dy;
             const double full = (std::max)(1.0, static_cast<double>(nxrt::play::live_pad_config().mouse_stick_scale));
-            if (acc_x != 0.0 || acc_y != 0.0) {
-                const double dy = mouse_invert_y ? -acc_y : acc_y;
-                klx += static_cast<int>(std::lround(std::clamp(acc_x / full, -1.0, 1.0) * 32767.0));
-                kly += static_cast<int>(std::lround(std::clamp(-dy / full, -1.0, 1.0) * 32767.0));
+
+            // Normalise the stick to a 60 Hz frame, the rate the default sensitivity was tuned at, so 30/60/120+ fps all
+            // turn the same amount for the same mouse movement (issue #69). Uses play::frame_clock() (also ticked by NVN-HLE).
+            static uint64_t last_frame = ~0ull;
+            static uint64_t last_frame_ns = 0;
+            static double frame_s = 1.0 / 60.0;
+            const nxrt::play::FrameClock clock = nxrt::play::frame_clock();
+            const uint64_t frame = clock.frames;
+            const uint64_t now = clock.ns != 0 ? clock.ns : nxrt::FrameLimiter::now_ns();
+            if (frame != last_frame) {
+                if (last_frame != ~0ull && last_frame_ns != 0 && now > last_frame_ns) {
+                    const double measured = static_cast<double>(now - last_frame_ns) * 1e-9;
+                    if (measured > 0.002 && measured < 0.2) frame_s = frame_s * 0.8 + measured * 0.2;
+                }
+                last_frame = frame;
+                last_frame_ns = now;
+            }
+            const double frame_scale = std::clamp(frame_s * 60.0, 0.25, 3.0);
+
+            // Carry excess past full deflection over the next frame or two so fast flicks don't stop early.
+            static double carry_x = 0.0, carry_y = 0.0;
+            const double dy = mouse_invert_y ? -acc_y : acc_y;
+            const double want_x = acc_x * frame_scale / full + carry_x;
+            const double want_y = -dy * frame_scale / full + carry_y;
+            const double out_x = std::clamp(want_x, -1.0, 1.0);
+            const double out_y = std::clamp(want_y, -1.0, 1.0);
+            carry_x = std::clamp(want_x - out_x, -2.0, 2.0);
+            carry_y = std::clamp(want_y - out_y, -2.0, 2.0);
+            if (out_x != 0.0 || out_y != 0.0) {
+                klx += static_cast<int>(std::lround(out_x * 32767.0));
+                kly += static_cast<int>(std::lround(out_y * 32767.0));
+            }
+            static const bool mouse_dbg = std::getenv("XC2_MOUSE_DEBUG") != nullptr;
+            if (mouse_dbg) {
+                static uint64_t said_ns = 0;
+                if (now - said_ns > 500000000ull) {
+                    said_ns = now;
+                    NXLOG_I("input", "mouse: frame %.2f ms scale %.2f counts %.1f,%.1f stick %.2f,%.2f carry %.2f,%.2f",
+                            frame_s * 1000.0, frame_scale, acc_x, acc_y, out_x, out_y, carry_x, carry_y);
+                }
             }
             acc_x *= 0.55;      // ~10 ms of memory: a frame's worth at 60 fps, and no leftover after a stop
             acc_y *= 0.55;

@@ -110,4 +110,14 @@ struct Stats {
 };
 Stats stats();
 
+// Frame clock for games/renderers that drive their own presents (e.g., NVN-HLE). Stats::frames counts Update hook calls
+// and stays 0 when no Update hook runs, so callers measure frame periods from frame_clock() while NVN-HLE calls
+// note_presented_frame() once per presented frame. Both stay 0 until the first presented frame.
+struct FrameClock {
+    uint64_t frames = 0;                    // presented frame count
+    uint64_t ns = 0;                        // when the last frame ran
+};
+void note_presented_frame();
+FrameClock frame_clock();
+
 }  // namespace nxrt::play

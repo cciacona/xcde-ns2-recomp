@@ -310,6 +310,8 @@ struct G {
     // counters
     std::atomic<uint64_t> frames{0}, pi_calls{0}, aim_frames{0}, events{0}, counts{0};
     std::atomic<bool> thread_mismatch{false};
+    // presented frame clock for callers when Update hook does not run (e.g. NVN-HLE)
+    std::atomic<uint64_t> boundary_frames{0}, boundary_ns{0};
 };
 
 SelfTestHost* selftest_host();      // defined after the settings page host
@@ -1723,6 +1725,21 @@ uint64_t note_external_pad(uint64_t buttons, int lx, int ly, int rx, int ry) {
     st.ext_pad_ry.store(ry, std::memory_order_relaxed);
     st.ext_pad_active.store(true, std::memory_order_release);
     return st.ext_menu_mask.load(std::memory_order_relaxed);
+}
+
+void note_presented_frame() {
+    G& st = g();
+    if (!st.started) return;
+    st.boundary_frames.fetch_add(1, std::memory_order_relaxed);
+    st.boundary_ns.store(now_ns(), std::memory_order_relaxed);
+}
+
+FrameClock frame_clock() {
+    G& st = g();
+    FrameClock c;
+    c.frames = st.boundary_frames.load(std::memory_order_relaxed);
+    c.ns = st.boundary_ns.load(std::memory_order_relaxed);
+    return c;
 }
 
 Stats stats() {

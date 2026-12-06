@@ -21,6 +21,16 @@ This directory is a **modified fork** of `Goldoire/fefw-recomp` (the original Gi
 
 | `file` | date | change |
 |---|---|---|
+| `runtime/src/kernel/svc_thread.cpp` | 2026-12-06 | remove hard-coded `0x750092ccf0` dereference in `svc_get_thread_priority` invalid-handle log (`xc2-ns2-recomp` `94171c7`) |
+| `runtime/include/nxrt/dispatch.h`, `runtime/src/mem/memory.cpp`, `runtime/src/services/audio_out.cpp`, `runtime/tests/test_*.cpp` | 2026-12-06 | bound `heap_touch_locked` by `g_guest_hi` and update test/comment expectations (`xc2-ns2-recomp` `9b77a4b`) |
+| `runtime/include/nxrt/tl_counts.h`, `runtime/src/core/nxmodule.cpp`, `runtime/src/kernel/svc.cpp`, `runtime/tests/test_tl_counts.cpp` | 2026-12-06 | add per-thread `TlCounts` counters for hot imports and SVCs (`xc2-ns2-recomp` `20bcb3b`) |
+| `runtime/src/services/hid.cpp` | 2026-12-06 | downgrade periodic pad state log from warning to debug (`xc2-ns2-recomp` `3aae40e`) |
+| `runtime/include/nxrt/nxmodule.h`, `runtime/src/core/abi_glue.cpp`, `runtime/src/core/nxmodule.cpp`, `runtime/src/core/runtime.cpp` | 2026-12-06 | combine import resolution/naming (`import_resolve_named`) and install host ISO C `memset`/`memcpy`/`memmove`/`memcmp`/`strlen` HLE handlers (`xc2-ns2-recomp` `c609c6d`) |
+| `runtime/include/nxrt/gfx_tuning.h`, `runtime/src/gfx/vk_device.cpp`, `runtime/src/media/video_ffmpeg.{h,cpp}`, `runtime/src/media/video_codec.cpp`, `runtime/tests/test_media_vcodec.cpp` | 2026-12-06 | port FFmpeg hardware decode vendor ladder (`Vulkan`/`Cuda`/`D3D11VA`), `hwdec.guard` crash guard, `hwdec_nvdec` switch, and `RenderGpuInfo` (`xc2-ns2-recomp` `8910f54`) |
+| `runtime/include/nxrt/movie_vdec.h`, `runtime/src/core/switch2.cpp`, `runtime/src/media/{movie_vdec,video_codec,video_ffmpeg}.*`, `runtime/tests/test_media_vcodec.cpp` | 2026-12-06 | port `flush_decoder` queue rebuild + EOS reset, `media_drain_signals` atomic exchange, `submit_packet` fence signaling, `movies = skip` handling, and `video_decoder_threads = 0` fix (`xc2-ns2-recomp` `45f925d`) |
+| `runtime/src/media/movie_adec.cpp` | 2026-12-06 | deliver audio EOS on returned/acquired frame when player holds all frames (`xc2-ns2-recomp` `b8343a8`) |
+| `runtime/src/media/video_codec.cpp` | 2026-12-06 | remove false-alarm `eos_unhandled.txt` dump on normal EOS release (`xc2-ns2-recomp` `ebbab42`) |
+| `runtime/include/nxrt/play.h`, `runtime/src/gfx/play/play.cpp` | 2026-12-06 | add `play::FrameClock`, `play::note_presented_frame()`, and `play::frame_clock()` for 60 Hz camera normalization (`xc2-ns2-recomp` `fa1ae3b`) |
 | `runtime/include/nxrt/memory.h`, `runtime/src/mem/memory.cpp` | 2026-12-06 | add `mem::is_mapped_fast` to avoid `VirtualQuery` in hot kernel/non-heap checks (ported from `kar-ns2-recomp` `0442d7c`) |
 | `runtime/src/kernel/svc_memory.cpp` | 2026-12-06 | add `[memory] vamm_ww_runs` (`WwRun` per-stretch `MEM_WRITE_WATCH` reservations) and fix `svc_memory_reset_for_tests()` cleanup (ported from `kar-ns2-recomp` `0442d7c`) |
 | `runtime/src/gfx/overlay.cpp`, `runtime/src/gfx/play/play_ui.cpp` | 2026-12-06 | expose AMD FSR 3.1 (`fsr3`) in F1 Graphics and overlay; disable DLSS model card when not using Console/DLSS (ported from `kar-ns2-recomp` `465ec4d1`) |

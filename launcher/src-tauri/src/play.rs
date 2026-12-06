@@ -310,6 +310,10 @@ pub fn package_command(dir: &Path, exe: &Path) -> Command {
     if dlc.is_dir() && !set_by_setup("NXRT_AOC_DIR") {
         c.env("NXRT_AOC_DIR", dlc);
     }
+    // Keep the runtime's stderr beside the log: guest nn::diag::Abort messages print there.
+    if let Ok(f) = std::fs::File::create(logs.join(format!("play-{stamp}.err.txt"))) {
+        c.stderr(f);
+    }
     copy_streamline(dir);
     c
 }

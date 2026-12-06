@@ -68,6 +68,8 @@ if ($forbidden) {
 } else { Ok 'no pdb, log, stall or backup files' }
 
 if ($Mode -eq 'package') {
+    if (Test-Path -LiteralPath (Join-Path $Path (P 'tools\build\zig\crt'))) { Ok 'tools\build\zig\crt (prebuilt CRT for Wine/Proton)' }
+    else { Write-Host '  note  no tools\build\zig\crt: Wine/Proton link fallback will be disabled' }
     foreach ($d in 'setup_state.tsv', 'xc2_boot.exe', 'shader_cache', 'nup_dump', 'exefs', 'romfs', 'save', 'work', 'setup.log', 'nxrt.ini') {
         Absent $d
     }

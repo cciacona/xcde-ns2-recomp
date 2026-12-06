@@ -686,6 +686,67 @@ def install_runtime_signature(install):
     return None
 
 
+def _running_under_wine():
+    """True when running under Wine/Proton on Windows (where Zig's NtLockFile cache manifest fails)."""
+    if os.name != "nt":
+        return False
+    if os.environ.get("WINEPREFIX") or os.environ.get("WINELOADERNOEXEC"):
+        return True
+    try:
+        import ctypes
+        return hasattr(ctypes.windll.ntdll, "wine_get_version")
+    except Exception:
+        return False
+
+
+def _zig_prebuilt_crt(zig):
+    """Return prebuilt MinGW CRT objects/archives bundled in <zig>/crt/ (crt2 ahead of archives), or None."""
+    crt_dir = zig.parent / "crt"
+    if not crt_dir.is_dir():
+        return None
+    files = [p for p in sorted(crt_dir.iterdir()) if p.is_file() and p.suffix.lower() in (".o", ".obj", ".a", ".lib")]
+    objs = [p for p in files if p.suffix.lower() in (".o", ".obj")]
+    libs = [p for p in files if p.suffix.lower() in (".a", ".lib")]
+    if not any(p.stem.lower() == "crt2" for p in objs) or not libs:
+        return None
+    return objs + libs
+
+
+def _cc1_base_flags(zig, cpu_var):
+    """Clang -cc1 flags equivalent to ZIG_FLAGS using zig's bundled headers, without Zig's cache."""
+    zig_lib = zig.parent / "lib"
+    feat_flags = ["-target-cpu", "x86-64"]
+    for tok in cpu_var.split("+")[1:]:
+        if tok == "sse4_2":
+            feat_flags += ["-target-feature", "+sse4.2"]
+        elif tok:
+            feat_flags += ["-target-feature", "+" + tok]
+    if "+cx16" not in feat_flags:
+        feat_flags += ["-target-feature", "+cx16"]
+    return [
+        str(zig), "-cc1",
+        "-triple", "x86_64-w64-windows-gnu",
+        "-x", "c++",
+        "-O1", "-w", "-std=c++20", "-fno-rtti",
+        "-relaxed-aliasing", "-ffp-contract=off", "-fno-threadsafe-statics",
+        "-DNX_INLINE_INDIRECT",
+        "-fgnuc-version=4.2.1",
+        *feat_flags,
+        "-D__MINGW32__", "-D__MINGW64__", "-D_WIN32", "-D_WIN64", "-D_UCRT",
+        "-D__USE_MINGW_ANSI_STDIO=0",
+        "-D_LIBCPP_DISABLE_VISIBILITY_ANNOTATIONS",
+        "-D_LIBCPP_HARDENING_MODE_DEFAULT=_LIBCPP_HARDENING_MODE_NONE",
+        "-D_LIBCPP_ASSERTION_SEMANTIC_DEFAULT=_LIBCPP_ASSERTION_SEMANTIC_IGNORE",
+        "-D_LIBCPP_HAS_NO_LIBRARY_ALIGNED_ALLOCATION",
+        "-D_LIBCPP_ABI_VERSION=1",
+        "-D_LIBCPP_ABI_NAMESPACE=__1",
+        "-internal-isystem", str(zig_lib / "libcxx" / "include"),
+        "-internal-isystem", str(zig_lib / "libcxxabi" / "include"),
+        "-internal-isystem", str(zig_lib / "include"),
+        "-internal-isystem", str(zig_lib / "libc" / "include" / "any-windows-any"),
+    ]
+
+
 def step_link_package(r, repo, install, zig, rtlib, jobs, exe_name="xc2_boot.exe", icon=None):
     started = r.step("link")
     exe = install / exe_name   # XC:DE: xcde.exe
@@ -706,9 +767,20 @@ def step_link_package(r, repo, install, zig, rtlib, jobs, exe_name="xc2_boot.exe
     stub = repo / "xc2" / "src" / "xc2_stub.cpp"
     if not stub.is_file():
         return r.end_step("link", started, False, "the package has no xc2/src/xc2_stub.cpp")
-    mcpu = "-mcpu=" + cpu_variant(zig)
-    # ZIG_FLAGS starts with -target <triple>; the processor goes right after the triple.
-    flags = [str(zig), "c++", "-target", "x86_64-windows-gnu", mcpu] + ZIG_FLAGS[2:]
+    cpu_var = cpu_variant(zig)
+    under_wine = _running_under_wine()
+    crt_libs = _zig_prebuilt_crt(zig) if under_wine else None
+    use_cc1 = bool(crt_libs)
+    if use_cc1:
+        r.log("  link: Wine/Proton detected, using zig -cc1 + lld-link with bundled crt/ (bypassing NtLockFile cache)")
+        cc1_base = _cc1_base_flags(zig, cpu_var)
+        flags = cc1_base + ["-emit-obj"]
+    else:
+        if under_wine:
+            r.log("  link: Wine/Proton detected but tools/build/zig/crt is missing; trying zig c++")
+        mcpu = "-mcpu=" + cpu_var
+        # ZIG_FLAGS starts with -target <triple>; the processor goes right after the triple.
+        flags = [str(zig), "c++", "-target", "x86_64-windows-gnu", mcpu] + ZIG_FLAGS[2:]
     srcs = sorted(lift.glob("*/*.cpp"))
     if not srcs:
         return r.end_step("link", started, False, "nothing was lifted")
@@ -730,6 +802,8 @@ def step_link_package(r, repo, install, zig, rtlib, jobs, exe_name="xc2_boot.exe
         shard_counts = collections.Counter(s.parent.name for s, _ in todo if s.name.startswith("c_"))
         pch_jobs = []
         pch_map = {}
+        pch_hdr_name = "nx_cc1.h" if use_cc1 else "nx_pch.h"
+        pch_out_name = "nx_cc1.h.pch" if use_cc1 else "nx_pch.h.pch"
         for mod_name, count in sorted(shard_counts.items()):
             if count < 2:
                 continue
@@ -739,8 +813,8 @@ def step_link_package(r, repo, install, zig, rtlib, jobs, exe_name="xc2_boot.exe
                 continue
             pch_dir = obj / mod_name
             pch_dir.mkdir(parents=True, exist_ok=True)
-            pch_hdr = pch_dir / "nx_pch.h"
-            pch_out = pch_dir / "nx_pch.h.pch"
+            pch_hdr = pch_dir / pch_hdr_name
+            pch_out = pch_dir / pch_out_name
             want_hdr = '#include <nxrecomp/cxx.h>\n#include "funcs.h"\n'
             if not pch_hdr.is_file() or pch_hdr.read_text(encoding="utf-8") != want_hdr:
                 pch_hdr.write_text(want_hdr, encoding="utf-8", newline="\n")
@@ -752,8 +826,12 @@ def step_link_package(r, repo, install, zig, rtlib, jobs, exe_name="xc2_boot.exe
         if pch_jobs:
             def build_pch(item):
                 mod_name, mod_dir, pch_hdr, pch_out = item
-                p = subprocess.run(flags + ["-I" + str(inc), "-I" + str(mod_dir), "-x", "c++-header", str(pch_hdr), "-o", str(pch_out)],
-                                   cwd=str(repo), capture_output=True, text=True, errors="replace")
+                if use_cc1:
+                    cmd = cc1_base + ["-emit-pch", "-x", "c++-header", "-I" + str(inc), "-I" + str(mod_dir),
+                                      "-o", str(pch_out), str(pch_hdr)]
+                else:
+                    cmd = flags + ["-I" + str(inc), "-I" + str(mod_dir), "-x", "c++-header", str(pch_hdr), "-o", str(pch_out)]
+                p = subprocess.run(cmd, cwd=str(repo), capture_output=True, text=True, errors="replace")
                 return mod_name, pch_out, p.returncode
             with ThreadPoolExecutor(max_workers=min(n, len(pch_jobs))) as ex:
                 for mod_name, pch_out, rc in ex.map(build_pch, pch_jobs):
@@ -768,8 +846,11 @@ def step_link_package(r, repo, install, zig, rtlib, jobs, exe_name="xc2_boot.exe
         def build(item):
             s, o = item
             extra = ["-include-pch", str(pch_map[s.parent.name])] if (s.name.startswith("c_") and s.parent.name in pch_map) else []
-            p = subprocess.run(flags + extra + ["-I" + str(inc), "-I" + str(s.parent), "-c", str(s), "-o" + str(o)],
-                               cwd=str(repo), capture_output=True, text=True, errors="replace")
+            if use_cc1:
+                cmd = flags + extra + ["-I" + str(inc), "-I" + str(s.parent), "-o", str(o), str(s)]
+            else:
+                cmd = flags + extra + ["-I" + str(inc), "-I" + str(s.parent), "-c", str(s), "-o" + str(o)]
+            p = subprocess.run(cmd, cwd=str(repo), capture_output=True, text=True, errors="replace")
             return s, p.returncode, (p.stderr or "")[-400:]
 
         done = 0
@@ -786,16 +867,26 @@ def step_link_package(r, repo, install, zig, rtlib, jobs, exe_name="xc2_boot.exe
     rsp = obj / "objects.rsp"
     if not r.dry:
         obj.mkdir(parents=True, exist_ok=True)
-        rsp.write_text("".join('"%s"\n' % o for o in objs), encoding="ascii")
-    # Skip generating xc2_boot.pdb (469 MB) since sweep_leftovers deletes it right after link.
-    argv = ([str(zig), "c++", "-target", "x86_64-windows-gnu", "-O1", "-w", "-fno-exceptions", "-fno-rtti",
-             "-Wl,--strip-debug", "-DXC2_MODULES_7", "@" + str(rsp), str(stub),
-             "-I" + str(inc), "-I" + str(stub.parent), str(rtlib), "-o", str(exe)])
-    if icon and Path(icon).is_file() and not r.dry:
-        # The exe's icon (XC:DE: xcde/xcde.ico), compiled by Zig's resource compiler; it resolves the .ico next to the .rc.
-        shutil.copyfile(icon, obj / "app.ico")
-        (obj / "app.rc").write_text('1 ICON "app.ico"\n', encoding="ascii")
-        argv.insert(-2, str(obj / "app.rc"))
+        rsp.write_text("".join('"%s"\n' % (str(o).replace("\\", "/") if use_cc1 else o) for o in objs), encoding="utf-8")
+    if use_cc1:
+        stub_obj = obj / "xc2_stub_cc1.o"
+        if not stub_obj.is_file() or stub_obj.stat().st_mtime < stub.stat().st_mtime:
+            if r.run(flags + ["-DXC2_MODULES_7", "-I" + str(inc), "-I" + str(stub.parent),
+                              "-o", str(stub_obj), str(stub)], cwd=repo) != 0:
+                return r.end_step("link", started, False, "compiling xc2_stub.cpp failed")
+        argv = ([str(zig), "lld-link", "-lldmingw", "/NOLOGO", "/MACHINE:X64", "/SUBSYSTEM:CONSOLE",
+                 "/ENTRY:mainCRTStartup", "/HIGHENTROPYVA:NO", "/STACK:0x800000", "/OPT:REF", "/OPT:ICF",
+                 "/OUT:" + str(exe), "@" + str(rsp), str(stub_obj), *(str(x) for x in crt_libs), str(rtlib)])
+    else:
+        # Skip generating xc2_boot.pdb (469 MB) since sweep_leftovers deletes it right after link.
+        argv = ([str(zig), "c++", "-target", "x86_64-windows-gnu", "-O1", "-w", "-fno-exceptions", "-fno-rtti",
+                 "-Wl,--strip-debug", "-DXC2_MODULES_7", "@" + str(rsp), str(stub),
+                 "-I" + str(inc), "-I" + str(stub.parent), str(rtlib), "-o", str(exe)])
+        if icon and Path(icon).is_file() and not r.dry:
+            # The exe's icon (XC:DE: xcde/xcde.ico), compiled by Zig's resource compiler; it resolves the .ico next to the .rc.
+            shutil.copyfile(icon, obj / "app.ico")
+            (obj / "app.rc").write_text('1 ICON "app.ico"\n', encoding="ascii")
+            argv.insert(-2, str(obj / "app.rc"))
     if r.run(argv) != 0:
         return r.end_step("link", started, False, "the exe did not link")
     if not r.dry and exe.is_file() and clear_high_entropy_va(exe):
@@ -807,9 +898,34 @@ def step_link_package(r, repo, install, zig, rtlib, jobs, exe_name="xc2_boot.exe
         stamp.write_text(json.dumps(sig), encoding="utf-8")
     return r.end_step("link", started, True)
 
+def _is_reparse_point(p):
+    """True for a junction or a symlink. `exists()` cannot tell a broken one from nothing at all."""
+    try:
+        st = Path(p).lstat()
+    except OSError:
+        return False
+    return bool(getattr(st, "st_file_attributes", 0) & 0x400)   # FILE_ATTRIBUTE_REPARSE_POINT
+
+
 def junction(link, target, r):
-    if link.exists() or link.is_symlink():
-        return 0
+    # A moved install leaves these junctions pointing at the old absolute path (mklink /J stores an absolute target).
+    # `link.exists()` is then False - the target is gone - and `is_symlink()` is False, because a junction is not a
+    # symlink, so the old code went on to mklink and that failed: the reparse point was still there. Setup then said
+    # "could not link exefs" and could not repair an install that had only been renamed (issue #95).
+    if link.exists() and not _is_reparse_point(link):
+        return 0                                    # a real folder (a dump placed there by hand): leave it alone
+    if _is_reparse_point(link):
+        try:
+            same = os.path.normcase(os.path.realpath(link)) == os.path.normcase(os.path.realpath(target))
+        except OSError:
+            same = False
+        if same:
+            return 0
+        if not r.dry:
+            try:
+                link.rmdir()                        # removes the junction, never what it points at
+            except OSError:
+                pass
     r.log("  linking %s -> %s" % (link, target))
     if r.dry:
         return 0

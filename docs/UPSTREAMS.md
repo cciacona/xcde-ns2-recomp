@@ -47,6 +47,10 @@ also runs weekly (and on manual dispatch) to post an upstream status summary wit
   NVN-HLE adapter updates, CI improvements).
 - **Skip XC2-specific or KAR-specific features** (e.g. XC2 3D navigation ribbon, party voice subtitle overlay,
   QTE ring smoothing, XC2/KAR game hooks, or `fefw`-only NVN replay changes that do not run under NVN-HLE).
+- **Skipped commits intentionally not ported**:
+  - `xc2-upstream` `8c630721` (Rust `ureq`/`zip` rewrite across `Cargo.lock`, `mod_import.rs`, `streamline.rs`, `update.rs`):
+    kept `xcde`'s existing launcher updater/Streamline helpers untouched to avoid churn across unrelated launcher modules.
+  - `xc2-upstream` `111d9f2b` Python prefill portion (`run_prefill` does not exist in `xcde` because NVN-HLE compiles shaders at runtime; the `xc2_boot.cpp` `std::_Exit(2)` fix *was* ported).
 - Every change under `third_party/fefw-recomp/` must be recorded in
   [third_party/fefw-recomp/MODIFICATIONS.md](../third_party/fefw-recomp/MODIFICATIONS.md).
 - Run `python tools/ci/check_invariants.py`, `python tools/ci/check_links.py`, `python tools/ci/config_table.py --check`,

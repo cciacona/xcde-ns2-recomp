@@ -250,6 +250,12 @@ bool commit_pages_locked(uint64_t p0, uint64_t p1) {
 bool heap_touch_locked(uint64_t start, uint64_t end) {
     if (!g_heap_size || start >= end || start < kHeapBase || start >= kHeapBase + g_heap_size) return false;
     end = std::min<uint64_t>(end, kHeapBase + g_heap_size);
+    // Commit only what the guest was granted. Past g_guest_hi the pages belong to the section but not to the guest, and
+    // committing them charges the host for memory nobody asked for: is_mapped() on an address the guest never received
+    // used to MEM_COMMIT it and then answer false about a page it had just created. heap_fault has always bounded its
+    // own commits by the same value.
+    end = std::min<uint64_t>(end, kHeapBase + g_guest_hi.load(std::memory_order_acquire));
+    if (end <= start) return true;                    // nothing in this range was granted: nothing to commit
     const uint64_t p0 = (start - kHeapBase) / kPage;
     const uint64_t p1 = align_up(end - kHeapBase, kPage) / kPage;
     return p0 >= p1 ? true : commit_pages_locked(p0, p1);
