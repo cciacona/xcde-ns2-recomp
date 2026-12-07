@@ -44,15 +44,17 @@ if (-not $LiftDir) {
 }
 
 # The bundled Zig is what makes this build need no MSVC and no Windows SDK: it carries its own headers and CRT.
-if (-not $Zig) {
-    $zigBundled = Join-Path $repo 'third_party\fefw-recomp\game-build\release\zig\zig.exe'
-    $onPath = Get-Command zig.exe -ErrorAction SilentlyContinue
-    foreach ($cand in @($env:XC2_ZIG, $zigBundled, $(if ($onPath) { $onPath.Source } else { '' }))) {
-        if ($cand -and (Test-Path $cand)) { $Zig = $cand; break }
+if (-not $SkipExe) {
+    if (-not $Zig) {
+        $zigBundled = Join-Path $repo 'third_party\fefw-recomp\game-build\release\zig\zig.exe'
+        $onPath = Get-Command zig.exe -ErrorAction SilentlyContinue
+        foreach ($cand in @($env:XC2_ZIG, $zigBundled, $(if ($onPath) { $onPath.Source } else { '' }))) {
+            if ($cand -and (Test-Path $cand)) { $Zig = $cand; break }
+        }
     }
+    if (-not $Zig -or -not (Test-Path $Zig)) { throw 'no zig.exe: pass -Zig, set $env:XC2_ZIG, or put it on PATH' }
+    Write-Host ("zig: {0} ({1})" -f $Zig, (& $Zig version))
 }
-if (-not $Zig -or -not (Test-Path $Zig)) { throw 'no zig.exe: pass -Zig, set $env:XC2_ZIG, or put it on PATH' }
-Write-Host ("zig: {0} ({1})" -f $Zig, (& $Zig version))
 
 $modules = @('main', 'sdk', 'subsdk0', 'subsdk1', 'subsdk2', 'subsdk3', 'rtld')
 New-Item -ItemType Directory -Force -Path $OutDir | Out-Null
@@ -63,20 +65,25 @@ if (-not $SkipDll) {
     $t = [Diagnostics.Stopwatch]::StartNew()
     $cfg = @('-S', (Join-Path $root 'release'), '-B', $DllBuildDir, '-G', 'Ninja', '-DCMAKE_BUILD_TYPE=Release',
              '-DCMAKE_C_COMPILER=clang-cl', '-DCMAKE_CXX_COMPILER=clang-cl')
-    if ($N2denDist) { $cfg += '-DNXRT_N2DEN_DIST=' + $N2denDist.Replace('\', '/') }
+    if ($N2denDist) {
+        $N2denDist = (Resolve-Path -LiteralPath $N2denDist).Path
+        $cfg += '-DNXRT_N2DEN_DIST=' + $N2denDist.Replace('\', '/')
+        if (-not (Test-Path (Join-Path $rt 'tools\textures\third_party\astc-encoder'))) { $cfg += '-DNXRT_ASTC2BC7=OFF' }
+    }
     # Reuse the runtime's fetched third-party sources instead of downloading them again.
     $deps = Join-Path $rt 'build\runtime-gfx\_deps'
     if (Test-Path $deps) { $cfg += "-DFETCHCONTENT_BASE_DIR=$deps" }
-    # libvpx (BSD-3): the host VP9/VP8 decoders. Static from a vcpkg install, which CMake finds by itself only on a
-    # fresh configure - a cached build keeps its first NXRT_LIBVPX_LIB-NOTFOUND answer, and the runtime then says
-    # "built without libvpx" and leaves VP9 movies out (measured 2026-11-18).
+    # libvpx (BSD-3) and libvorbis (BSD-3): host media decoders. Static from vcpkg; CMake caches NOTFOUND if omitted on configure.
     foreach ($vcpkg in @($env:VCPKG_ROOT, 'C:\vcpkg')) {
         if (-not $vcpkg) { continue }
-        $vpx = Join-Path $vcpkg 'installed\x64-windows-static\lib\vpx.lib'
-        if (Test-Path $vpx) {
-            $cfg += "-DNXRT_LIBVPX_ROOT=" + (Split-Path -Parent (Split-Path -Parent $vpx)).Replace('\', '/')
-            break
+        $vcpkgInst = Join-Path $vcpkg 'installed\x64-windows-static'
+        if (Test-Path (Join-Path $vcpkgInst 'lib\vpx.lib')) {
+            $cfg += '-DNXRT_LIBVPX_ROOT=' + $vcpkgInst.Replace('\', '/')
         }
+        if (Test-Path (Join-Path $vcpkgInst 'lib\vorbis.lib')) {
+            $cfg += '-DNXRT_VORBIS_ROOT=' + $vcpkgInst.Replace('\', '/')
+        }
+        if (Test-Path $vcpkgInst) { break }
     }
     # FFmpeg (GPL-3.0-or-later shared build): the film's hardware decoders (libavcodec + D3D11VA). Without this the runtime
     # says "built without FFmpeg" and every 4K opening runs on the CPU - measured 2026-11-21 on the packaged DLL, which had
@@ -88,10 +95,18 @@ if (-not $SkipDll) {
     }
     if ($ffmpeg) { $cfg += '-DNXRT_FFMPEG_DIR=' + $ffmpeg.Replace('\', '/') }
     else { Write-Warning 'FFmpeg not found: this build has no hardware film decoder' }
-    & cmake @cfg 2>&1 | ForEach-Object { if ($_ -match 'error|Error') { Write-Host "  $_" } }
-    if ($LASTEXITCODE -ne 0) { throw 'the release project could not be configured' }
-    & cmake --build $DllBuildDir --target xc2_rt 2>&1 | ForEach-Object { if ($_ -match 'error|Linking|undefined') { Write-Host "  $_" } }
-    if ($LASTEXITCODE -ne 0) { throw 'xc2_rt.dll did not build' }
+    $cfgOut = & cmake @cfg 2>&1
+    if ($LASTEXITCODE -ne 0) {
+        $cfgOut | ForEach-Object { Write-Host "  $_" }
+        throw 'the release project could not be configured'
+    }
+    $cfgOut | ForEach-Object { if ($_ -match 'error|Error|xc2_rt|n2den') { Write-Host "  $_" } }
+    $bldOut = & cmake --build $DllBuildDir --target xc2_rt 2>&1
+    if ($LASTEXITCODE -ne 0) {
+        $bldOut | ForEach-Object { Write-Host "  $_" }
+        throw 'xc2_rt.dll did not build'
+    }
+    $bldOut | ForEach-Object { if ($_ -match 'error|Linking|undefined') { Write-Host "  $_" } }
     Write-Host ("xc2_rt.dll: {0:N1} MB in {1:N0} s" -f ((Get-Item $dll).Length / 1MB), $t.Elapsed.TotalSeconds)
 } elseif (-not (Test-Path $dll)) { throw "no $dll and -SkipDll was given" }
 

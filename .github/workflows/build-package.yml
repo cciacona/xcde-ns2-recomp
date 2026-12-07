@@ -1,0 +1,126 @@
+name: build portable package
+
+on:
+  workflow_dispatch:
+
+jobs:
+  package:
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Activate MSVC developer environment
+        uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+
+      - name: Cache the vcpkg ports
+        uses: actions/cache@v4
+        with:
+          path: C:\vcpkg\installed
+          key: vcpkg-x64-windows-static-vpx-vorbis-v1
+
+      - name: Cache FetchContent sources
+        uses: actions/cache@v4
+        with:
+          path: third_party/fefw-recomp/build/runtime-gfx/_deps
+          key: fetchcontent-runtime-gfx-v1
+
+      - name: Install the vcpkg ports
+        shell: pwsh
+        run: |
+          & "$env:VCPKG_INSTALLATION_ROOT\vcpkg.exe" install libvpx:x64-windows-static libvorbis:x64-windows-static --clean-after-build
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Fetch NVN-HLE 0.5.2 and nxrecomp
+        shell: pwsh
+        run: |
+          python -c @"
+          import hashlib, json, shutil, sys, tarfile, urllib.request
+          from pathlib import Path
+          sys.path.insert(0, 'tools/setup')
+          import xcde_setup
+          nv_dist = Path('work/nvnhle-dist')
+          nv_zip = Path('work/nvnhle.zip')
+          nv_zip.parent.mkdir(parents=True, exist_ok=True)
+          urllib.request.urlretrieve(xcde_setup.NVNHLE_URL, nv_zip)
+          got = hashlib.sha256(nv_zip.read_bytes()).hexdigest()
+          assert got == xcde_setup.NVNHLE_SHA256, f'nvnhle sha256 mismatch: {got}'
+          if nv_dist.exists():
+              shutil.rmtree(nv_dist)
+          shutil.unpack_archive(str(nv_zip), str(nv_dist))
+          assert (nv_dist / 'lib' / 'n2den_nvnhle_bundle.lib').is_file()
+          assert (nv_dist / 'include' / 'nvnhle' / 'embed.h').is_file()
+          lock = json.loads(Path('tools/setup/deps.lock.json').read_text(encoding='utf-8'))
+          nx = next(s for s in lock['sources'] if s['name'] == 'nxrecomp')
+          nx_tgz = Path('work/nxrecomp.tar.gz')
+          urllib.request.urlretrieve(nx['url'], nx_tgz)
+          got_nx = hashlib.sha256(nx_tgz.read_bytes()).hexdigest()
+          assert got_nx == nx['sha256'], f'nxrecomp sha256 mismatch: {got_nx}'
+          dest = Path(nx['dest'])
+          if dest.exists():
+              shutil.rmtree(dest)
+          dest.mkdir(parents=True, exist_ok=True)
+          with tarfile.open(nx_tgz, 'r:gz') as tf:
+              names = tf.getnames()
+              top = names[0].split('/')[0] if names else ''
+              strip = 1 if top and all(n == top or n.startswith(top + '/') for n in names) else 0
+              for m in tf.getmembers():
+                  rel = '/'.join(p for p in m.name.split('/')[strip:] if p)
+                  if not rel:
+                      continue
+                  target = dest / rel
+                  if m.isdir():
+                      target.mkdir(parents=True, exist_ok=True)
+                  elif m.isfile():
+                      target.parent.mkdir(parents=True, exist_ok=True)
+                      with tf.extractfile(m) as src, open(target, 'wb') as out:
+                          shutil.copyfileobj(src, out)
+          assert (dest / 'recomp' / 'include' / 'nxrecomp' / 'ctx.h').is_file()
+          print('Fetched NVN-HLE 0.5.2 and nxrecomp cleanly.')
+          "@
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Build xc2_rt.dll with NVN-HLE and embeddable Python
+        shell: pwsh
+        run: |
+          $env:VCPKG_ROOT = 'C:\vcpkg'
+          $nv = Join-Path '${{ github.workspace }}' 'work\nvnhle-dist'
+          pwsh tools/build/build-release.ps1 -N2denDist $nv -SkipHarness -SkipExe
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Build launcher (xcde-launcher.exe)
+        shell: pwsh
+        run: |
+          npm --prefix launcher ci
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          npm --prefix launcher run tauri build -- --no-bundle
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Assemble and verify portable package
+        shell: pwsh
+        run: |
+          $nv = Join-Path '${{ github.workspace }}' 'work\nvnhle-dist'
+          pwsh tools/build/make-package-xcde.ps1 -Out dist/xcde-package -NvnhleDist $nv
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $req = @(
+            'dist/xcde-package/xcde-launcher.exe',
+            'dist/xcde-package/runtime/xc2_rt.dll',
+            'dist/xcde-package/runtime/xc2_rt.lib',
+            'dist/xcde-package/tools/python/python.exe',
+            'dist/xcde-package/engine/xcde_setup.py',
+            'dist/xcde-package/licenses/nvnhle/SOURCE.txt'
+          )
+          foreach ($f in $req) {
+            if (-not (Test-Path -LiteralPath $f)) { throw "Missing expected package file: $f" }
+          }
+          Compress-Archive -Path 'dist/xcde-package/*' -DestinationPath 'dist/xcde-ns2-recomp-windows-x64.zip' -Force
+
+      - name: Upload portable package artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: xcde-ns2-recomp-windows-x64
+          path: dist/xcde-ns2-recomp-windows-x64.zip
+          retention-days: 14
