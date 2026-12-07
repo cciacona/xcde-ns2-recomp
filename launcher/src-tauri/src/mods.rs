@@ -17,8 +17,8 @@ use std::fs;
 use std::io::Read;
 use std::path::{Component, Path, PathBuf};
 
-pub const APP_ID_DEFAULT: &str = "0100E95004038000";
-pub const SUPPORTED_GAME_VERSION: &str = "3.0.1";
+pub const APP_ID_DEFAULT: &str = "0100FF500E34A000";
+pub const SUPPORTED_GAME_VERSION: &str = "2.0.0";
 const CHOICES_FILE: &str = ".mod_choices.json";
 const LAYERS_FILE: &str = ".mod_layers.tsv";
 const CHEATS_FILE: &str = ".cheats_enabled.tsv";
@@ -389,16 +389,48 @@ fn game_version_matches(game: &str) -> bool {
     g == SUPPORTED_GAME_VERSION || g == "*" || g.eq_ignore_ascii_case("any")
 }
 
+fn is_title_id_dir(name: &str) -> bool {
+    name.len() == 16 && is_hex(name)
+}
+
 fn base_romfs_dir(mod_dir: &Path) -> Option<PathBuf> {
-    let mut cands = vec![mod_dir.join("romfs"), mod_dir.join("atmosphere").join("contents").join(APP_ID_DEFAULT).join("romfs"), mod_dir.join("contents").join(APP_ID_DEFAULT).join("romfs"), mod_dir.join(APP_ID_DEFAULT).join("romfs")];
-    if let Ok(rd) = fs::read_dir(mod_dir.join("atmosphere").join("contents")) {
+    let cands = [
+        mod_dir.join("romfs"),
+        mod_dir.join("atmosphere").join("contents").join(APP_ID_DEFAULT).join("romfs"),
+        mod_dir.join("contents").join(APP_ID_DEFAULT).join("romfs"),
+        mod_dir.join(APP_ID_DEFAULT).join("romfs"),
+    ];
+    cands.into_iter().find(|p| p.is_dir())
+}
+
+// Collect add-on overlays in the same layout priority order the runtime uses.
+fn dlc_romfs_dirs(root: &Path) -> Vec<(String, PathBuf)> {
+    let mut found: BTreeMap<String, PathBuf> = BTreeMap::new();
+    let mut scan_parent = |parent: PathBuf, skip_app_id: bool| {
+        let Ok(rd) = fs::read_dir(&parent) else { return };
         for e in rd.flatten() {
-            if e.path().join("romfs").is_dir() {
-                cands.push(e.path().join("romfs"));
+            let p = e.path();
+            if !p.is_dir() {
+                continue;
+            }
+            let name = e.file_name().to_string_lossy().to_string();
+            if !is_title_id_dir(&name) {
+                continue;
+            }
+            if skip_app_id && name.eq_ignore_ascii_case(APP_ID_DEFAULT) {
+                continue;
+            }
+            let rom = p.join("romfs");
+            if rom.is_dir() {
+                found.entry(name.to_ascii_lowercase()).or_insert(rom);
             }
         }
-    }
-    cands.into_iter().find(|p| p.is_dir())
+    };
+    scan_parent(root.join("dlc"), false);
+    scan_parent(root.join("atmosphere").join("contents"), true);
+    scan_parent(root.join("contents"), true);
+    scan_parent(root.to_path_buf(), true);
+    found.into_iter().collect()
 }
 
 fn has_archive_content(root: &Path) -> bool {
@@ -903,6 +935,7 @@ pub fn compute_snapshot(game_dir: &Path, exefs: &ExefsTargetInfo, game_running: 
 
         let base_r = base_romfs_dir(&mod_dir);
         let mut active_layers: Vec<PathBuf> = Vec::new();
+        let mut active_dlc_layers: Vec<(String, PathBuf)> = dlc_romfs_dirs(&mod_dir);
         if let Some(br) = &base_r {
             active_layers.push(br.clone());
         }
@@ -913,11 +946,18 @@ pub fn compute_snapshot(game_dir: &Path, exefs: &ExefsTargetInfo, game_running: 
             if !opt.path.is_empty() && !opt.unsafe_path {
                 let candidate = mod_dir.join(&opt.path);
                 if candidate.is_dir() {
-                    active_layers.push(candidate);
+                    let opt_dlc = dlc_romfs_dirs(&candidate);
+                    let has_opt_dlc = !opt_dlc.is_empty() || candidate.join("dlc").is_dir();
+                    active_dlc_layers.extend(opt_dlc);
+                    if candidate.join("romfs").is_dir() {
+                        active_layers.push(candidate.join("romfs"));
+                    } else if !has_opt_dlc {
+                        active_layers.push(candidate);
+                    }
                 }
             }
         }
-        let has_romfs = !active_layers.is_empty();
+        let has_romfs = !active_layers.is_empty() || !active_dlc_layers.is_empty();
         let has_archive = active_layers.iter().any(|p| has_archive_content(p));
 
         let exefs_patches = scan_mod_exefs_patches(folder, &mod_dir);
@@ -954,6 +994,17 @@ pub fn compute_snapshot(game_dir: &Path, exefs: &ExefsTargetInfo, game_running: 
             }
             for lp in my_paths {
                 path_owners.entry(lp).or_default().push(folder.clone());
+            }
+            let mut my_dlc_paths: HashSet<String> = HashSet::new();
+            for (dlc_id, layer) in &active_dlc_layers {
+                let mut per_layer = HashSet::new();
+                collect_tree_logical_paths(layer, &mut per_layer);
+                for lp in per_layer {
+                    my_dlc_paths.insert(format!("dlc/{dlc_id}/{lp}"));
+                }
+            }
+            for dp in my_dlc_paths {
+                path_owners.entry(dp).or_default().push(folder.clone());
             }
             for (m, _) in &matched_patches_for_hash {
                 path_owners.entry(format!("exefs/{m}")).or_default().push(folder.clone());
@@ -1233,7 +1284,7 @@ mod tests {
             r#"{
               "name": "Alpha Pack",
               "version": "1.0",
-              "game": "3.0.1",
+              "game": "2.0.0",
               "options": {
                 "quality": { "label": "Quality", "type": "select", "default": "high", "values": { "high": { "label": "High", "path": "romfs_high" }, "off": "" } },
                 "bad": { "label": "Bad", "type": "toggle", "default": true, "path": "../escape" }
@@ -1315,6 +1366,68 @@ mod tests {
         assert_eq!(name, "NewMod");
         assert!(mods.join("NewMod").join("romfs").join("a.bin").is_file());
         assert!(install_folder(&mods, &src).is_err());
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn dlc_overlay_discovery_options_and_conflicts_work() {
+        let root = temp_root("dlc");
+        let game = root.join("game");
+        let mods = game.join("mods");
+        fs::create_dir_all(&game).unwrap();
+
+        // Mod A: DLC-only mod for XC:DE NS2 add-on 0100ff500e34b001 with an option layer and matching base-named file.
+        let ma = mods.join("DlcHigh");
+        fs::create_dir_all(ma.join("dlc").join("0100ff500e34b001").join("romfs").join("monolib").join("shader")).unwrap();
+        fs::write(ma.join("dlc").join("0100ff500e34b001").join("romfs").join("monolib").join("shader").join("lib_nx.ini"), b"hi").unwrap();
+        fs::create_dir_all(ma.join("opt_no_blur").join("dlc").join("0100ff500e34b001").join("romfs").join("config")).unwrap();
+        fs::write(ma.join("opt_no_blur").join("dlc").join("0100ff500e34b001").join("romfs").join("config").join("scene.conf"), b"opt").unwrap();
+        fs::write(
+            ma.join("mod.json"),
+            r#"{
+              "name": "XCDE Enhanced Graphics",
+              "version": "1.0.0",
+              "game": "2.0.0",
+              "options": {
+                "no_blur": { "label": "No Blur", "type": "toggle", "default": true, "path": "opt_no_blur" }
+              }
+            }"#,
+        )
+        .unwrap();
+
+        // Mod B: atmosphere/contents/<addon-id>/romfs overlapping lib_nx.ini, plus a base romfs file with the same relative path.
+        let mb = mods.join("DlcLow");
+        fs::create_dir_all(mb.join("atmosphere").join("contents").join("0100ff500e34b001").join("romfs").join("monolib").join("shader")).unwrap();
+        fs::write(mb.join("atmosphere").join("contents").join("0100ff500e34b001").join("romfs").join("monolib").join("shader").join("lib_nx.ini"), b"lo").unwrap();
+        fs::create_dir_all(mb.join("romfs").join("monolib").join("shader")).unwrap();
+        fs::write(mb.join("romfs").join("monolib").join("shader").join("lib_nx.ini"), b"base").unwrap();
+
+        let target = ExefsTargetInfo::default();
+        let snap = save_state(
+            &game,
+            &target,
+            SaveModsStateInput {
+                order: vec!["DlcHigh".into(), "DlcLow".into()],
+                disabled: vec![],
+                choices: HashMap::new(),
+                cheats_enabled: HashMap::new(),
+            },
+            false,
+        )
+        .unwrap();
+
+        assert_eq!(snap.mods.len(), 2);
+        assert!(snap.mods[0].caps.romfs);
+        assert!(!snap.mods[0].version_mismatch);
+        assert_eq!(snap.mods[0].conflict_count, 1);
+        assert_eq!(snap.mods[0].conflicts[0].path, "dlc/0100ff500e34b001/monolib/shader/lib_nx.ini");
+        assert_eq!(snap.mods[0].conflicts[0].role, "wins");
+        assert_eq!(snap.mods[1].conflict_count, 1);
+        assert_eq!(snap.mods[1].conflicts[0].role, "loses");
+
+        let layers = fs::read_to_string(mods.join(LAYERS_FILE)).unwrap();
+        assert!(layers.contains("DlcHigh\topt_no_blur\n"));
+
         let _ = fs::remove_dir_all(&root);
     }
 }

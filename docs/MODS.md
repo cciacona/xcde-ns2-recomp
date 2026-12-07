@@ -46,13 +46,16 @@ and the same places for `exefs` and `cheats`; `atmosphere\exefs_patches\<name>\`
 update 1114112); its Switch 2 program is `0400E95004038001`, and that is what the lift recompiles. An emulator
 layout names the **application id** for base-game content, which is why the three lines above use it.
 
-The add-on packs are their own titles — `0100E95004039001` … `063` (the retail set is not contiguous) — but a
-mod does **not** reach inside them. Only the game's own romfs takes the overlay; every pack builds its own image
-(see [How the overlay is applied](#how-the-overlay-is-applied-m1-built) below). Naming a pack's id here therefore does
-nothing: the runtime logs `has no romfs folder: skipped`, and a plain `romfs` folder under the mod logs its
-files as `added` while the game keeps reading the pack. Check the target first with
-`tools/mods/mod_check.py` — it reports the storage a path lives in (`romfs`, `ard` or `dlc:<id>`), and a
-`dlc:` path cannot be replaced yet (issue #71).
+The add-on packs are their own titles (`0100E95004039001` ... for XC2, `0100FF500E34B001` for XC:DE Switch 2 Edition). Add-on packs take their own overlay when their RomFS image is built, matched by add-on title id in this order:
+
+```
+<mod>\dlc\<addon-id>\romfs
+<mod>\atmosphere\contents\<addon-id>\romfs
+<mod>\contents\<addon-id>\romfs
+<mod>\<addon-id>\romfs
+```
+
+The same add-on layouts also work inside `mod.json` option sub-layers. Because XC:DE Switch 2 Edition keeps its upgraded textures, shaders, `lib_nx.ini`, and `scene.conf` inside `0100ff500e34b001`, XC:DE graphics and asset mods target that add-on id. Check any path first with `tools/mods/mod_check.py` (which reports `romfs`, `ard`, or `dlc:<id>`).
 
 Files under any other title id are ignored, so one mod folder can hold content for several games without us
 serving the wrong one.
@@ -169,8 +172,7 @@ path of the entry at the same logical path, and nothing is looked up at run time
 [mods] disabled = C             not loaded; logged as disabled
 ```
 
-Only the **game's own** romfs gets the overlay - every add-on pack builds its own image through the same code, and
-laying the mods over those as well would put each file in seven storages. The build log reports each mod:
+The game's own romfs gets the base overlay (`<mod>\romfs` or the application-id folder), and each add-on pack builds its image with only the overlays that name that add-on's title id (so base files are never duplicated across add-ons). The build log reports each mod:
 
 ```
 mods: TestMod: 1 file(s), 1 replaced, 0 added

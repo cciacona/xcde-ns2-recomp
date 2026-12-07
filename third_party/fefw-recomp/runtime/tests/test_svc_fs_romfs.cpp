@@ -997,3 +997,87 @@ NXTEST(romfs_mods_m4_option_layers_and_pending_rebuild) {
     REQUIRE(build_from(rom, img));
     CHECK_EQ(read_txt("/c.txt"), "code-c");
 }
+
+NXTEST(romfs_mods_aoc_overlay_and_option_layers) {
+    TempTree t;
+    const auto base_rom = t.root / "romfs";
+    const auto aoc_rom = t.root / "dlc" / "0100ff500e34b001" / "romfs";
+    const auto mods = t.root / "mods";
+    const auto m_high = mods / "HighMod";
+    const auto m_low = mods / "LowMod";
+    const auto m_dis = mods / "DisabledMod";
+    const auto m_pend = mods / "PendingMod";
+    std::error_code ec;
+    std::filesystem::create_directories(base_rom, ec);
+    std::filesystem::create_directories(aoc_rom / "monolib" / "shader", ec);
+    std::filesystem::create_directories(aoc_rom / "config", ec);
+
+    { std::ofstream(long_path(base_rom / "base.txt"), std::ios::binary) << "vanilla-base"; }
+    { std::ofstream(long_path(aoc_rom / "monolib" / "shader" / "lib_nx.ini"), std::ios::binary) << "vanilla-ini"; }
+    { std::ofstream(long_path(aoc_rom / "config" / "scene.conf"), std::ios::binary) << "vanilla-scene"; }
+
+    // HighMod: dlc/<id>/romfs + base romfs + option layer with dlc/<id>/romfs + another addon id (must be ignored).
+    std::filesystem::create_directories(m_high / "romfs", ec);
+    std::filesystem::create_directories(m_high / "dlc" / "0100ff500e34b001" / "romfs" / "monolib" / "shader", ec);
+    std::filesystem::create_directories(m_high / "dlc" / "0100ff500e34b002" / "romfs" / "config", ec);
+    std::filesystem::create_directories(m_high / "opt_no_blur" / "dlc" / "0100ff500e34b001" / "romfs" / "config", ec);
+    { std::ofstream(long_path(m_high / "romfs" / "base.txt"), std::ios::binary) << "mod-base"; }
+    { std::ofstream(long_path(m_high / "dlc" / "0100ff500e34b001" / "romfs" / "monolib" / "shader" / "lib_nx.ini"), std::ios::binary) << "high-ini"; }
+    { std::ofstream(long_path(m_high / "dlc" / "0100ff500e34b002" / "romfs" / "config" / "scene.conf"), std::ios::binary) << "wrong-aoc"; }
+    { std::ofstream(long_path(m_high / "opt_no_blur" / "dlc" / "0100ff500e34b001" / "romfs" / "config" / "scene.conf"), std::ios::binary) << "opt-scene"; }
+
+    // LowMod: atmosphere/contents/<id>/romfs, overlaps lib_nx.ini (must lose to HighMod) and adds extra.txt.
+    std::filesystem::create_directories(m_low / "atmosphere" / "contents" / "0100ff500e34b001" / "romfs" / "monolib" / "shader", ec);
+    { std::ofstream(long_path(m_low / "atmosphere" / "contents" / "0100ff500e34b001" / "romfs" / "monolib" / "shader" / "lib_nx.ini"), std::ios::binary) << "low-ini"; }
+    { std::ofstream(long_path(m_low / "atmosphere" / "contents" / "0100ff500e34b001" / "romfs" / "extra.txt"), std::ios::binary) << "low-extra"; }
+
+    // Disabled and pending_rebuild mods targeting the same add-on must not apply.
+    std::filesystem::create_directories(m_dis / "dlc" / "0100ff500e34b001" / "romfs", ec);
+    std::filesystem::create_directories(m_pend / "dlc" / "0100ff500e34b001" / "romfs", ec);
+    { std::ofstream(long_path(m_dis / "dlc" / "0100ff500e34b001" / "romfs" / "extra.txt"), std::ios::binary) << "disabled"; }
+    { std::ofstream(long_path(m_pend / "dlc" / "0100ff500e34b001" / "romfs" / "extra.txt"), std::ios::binary) << "pending"; }
+
+    {
+        std::ofstream layers(long_path(mods / ".mod_layers.tsv"), std::ios::binary);
+        layers << "HighMod\topt_no_blur\n";
+    }
+
+    struct ConfigGuard {
+        ~ConfigGuard() { nxrt::config_clear(); }
+    } cg;
+    nxrt::config_set("fs", "romfs", utf8(base_rom).c_str());
+    nxrt::config_set("fs", "mods", utf8(mods).c_str());
+    nxrt::config_set("mods", "order", "HighMod, LowMod");
+    nxrt::config_set("mods", "disabled", "DisabledMod");
+    nxrt::config_set("mods", "pending_rebuild", "PendingMod");
+
+    auto read_txt = [](const RomfsImage& img, const char* path) -> std::string {
+        uint64_t off = 0, sz = 0;
+        if (!img.file_extent(path, &off, &sz)) return {};
+        std::string s(static_cast<size_t>(sz), '\0');
+        if (!img.read(off, s.data(), sz)) return {};
+        return s;
+    };
+
+    // Base RomFS gets base.txt overlay only; DLC-only option dirs must not leak into base RomFS.
+    RomfsImage base_img;
+    REQUIRE(build_from(base_rom, base_img));
+    CHECK_EQ(read_txt(base_img, "/base.txt"), "mod-base");
+    uint64_t tmp_off = 0, tmp_sz = 0;
+    CHECK(!base_img.file_extent("/dlc/0100ff500e34b001/romfs/config/scene.conf", &tmp_off, &tmp_sz));
+
+    // Add-on RomFS applies matching overlays, priority order, option layers, and ignores other add-ons.
+    RomfsImage aoc_img;
+    std::string err;
+    REQUIRE(aoc_img.build(utf8(aoc_rom), &err, 0x0100FF500E34B001ull));
+    CHECK_EQ(read_txt(aoc_img, "/monolib/shader/lib_nx.ini"), "high-ini");
+    CHECK_EQ(read_txt(aoc_img, "/config/scene.conf"), "opt-scene");
+    CHECK_EQ(read_txt(aoc_img, "/extra.txt"), "low-extra");
+
+    Oracle o(aoc_img);
+    REQUIRE(o.load());
+    std::vector<Extent> files;
+    std::vector<std::string> dirs;
+    REQUIRE(o.walk(files, dirs));
+    o.check_layout(dirs.size(), files.size());
+}

@@ -247,10 +247,32 @@ std::filesystem::path mod_romfs_root(const std::filesystem::path& mod) {
     const uint64_t app = mod_app_id();
     if (app == 0) return {};
     const std::string id = hex16(app);
-    for (const char* base : {"atmosphere/contents", "contents"}) {
-        if (std::filesystem::path q = dir(mod / base / id / "romfs"); !q.empty()) return q;
-    }
+    // Join each segment separately so \\?\ extended-length paths keep backslashes.
+    if (std::filesystem::path q = dir(mod / "atmosphere" / "contents" / id / "romfs"); !q.empty()) return q;
+    if (std::filesystem::path q = dir(mod / "contents" / id / "romfs"); !q.empty()) return q;
     return dir(mod / id / "romfs");
+}
+
+std::filesystem::path mod_dlc_romfs_root(const std::filesystem::path& mod, uint64_t aoc_id) {
+    if (aoc_id == 0) return {};
+    std::error_code ec;
+    auto dir = [&ec](const std::filesystem::path& p) {
+        return std::filesystem::is_directory(p, ec) ? p : std::filesystem::path();
+    };
+    const std::string id = hex16(aoc_id);
+    if (std::filesystem::path d = dir(mod / "dlc" / id / "romfs"); !d.empty()) return d;
+    if (std::filesystem::path q = dir(mod / "atmosphere" / "contents" / id / "romfs"); !q.empty()) return q;
+    if (std::filesystem::path q = dir(mod / "contents" / id / "romfs"); !q.empty()) return q;
+    return dir(mod / id / "romfs");
+}
+
+// Keep DLC-only option sub-layers out of base RomFS when they lack a top-level romfs directory.
+bool is_dlc_only_option_dir(const std::filesystem::path& opt_dir) {
+    std::error_code ec;
+    if (std::filesystem::is_directory(opt_dir / "romfs", ec)) return false;
+    return std::filesystem::is_directory(opt_dir / "dlc", ec) ||
+           std::filesystem::is_directory(opt_dir / "atmosphere" / "contents", ec) ||
+           std::filesystem::is_directory(opt_dir / "contents", ec);
 }
 
 Node* find_kid(Node& dir, const std::string& name) {
@@ -390,11 +412,10 @@ bool compose_arh_layers(const std::wstring& vanilla_arh, uint64_t ard_real_size,
     return true;
 }
 
-ModsResult apply_mods(Node& root, const std::filesystem::path& host_abs) {
+ModsResult apply_mods(Node& root, const std::filesystem::path& host_abs, uint64_t aoc_id) {
     ModsResult out;
-    // Every RomFS image is built here, the add-on packs included. A mod lays files over the *game's* romfs; overlaying
-    // a pack's image as well would put the same file in seven storages and report it as 'added' six times.
-    {
+    if (aoc_id == 0) {
+        // Base RomFS only checks [fs] romfs equivalence; add-on mounts pass their own title id explicitly.
         std::error_code e;
         const std::filesystem::path want = std::filesystem::absolute(
             std::filesystem::path(config_get_str("fs", "romfs", "game/romfs")), e);
@@ -406,7 +427,7 @@ ModsResult apply_mods(Node& root, const std::filesystem::path& host_abs) {
     const std::filesystem::path dir(dir_s);
     std::error_code ec;
     if (!std::filesystem::is_directory(dir, ec)) {
-        NXLOG_I("mods", "mods: no folder at %s", dir_s.c_str());
+        if (aoc_id == 0) NXLOG_I("mods", "mods: no folder at %s", dir_s.c_str());
         return {};
     }
     std::vector<std::string> present;
@@ -417,7 +438,7 @@ ModsResult apply_mods(Node& root, const std::filesystem::path& host_abs) {
         if (std::filesystem::is_directory(it->symlink_status(ec))) present.push_back(name);
     }
     if (present.empty()) {
-        NXLOG_I("mods", "mods: %s is empty", dir_s.c_str());
+        if (aoc_id == 0) NXLOG_I("mods", "mods: %s is empty", dir_s.c_str());
         return {};
     }
     std::sort(present.begin(), present.end());
@@ -434,98 +455,132 @@ ModsResult apply_mods(Node& root, const std::filesystem::path& host_abs) {
     std::reverse(seq.begin(), seq.end());   // lowest priority first: the last writer wins
 
     uint32_t applied = 0, off = 0;
+    const std::string aoc_hex = aoc_id ? hex16(aoc_id) : std::string();
     for (const std::string& name : seq) {
         if (list_has(disabled, name)) {
-            NXLOG_I("mods", "mods: %s: disabled", name.c_str());
+            if (aoc_id == 0) NXLOG_I("mods", "mods: %s: disabled", name.c_str());
             off++;
             continue;
         }
         if (list_has(pending_rebuild, name)) {
-            NXLOG_W("mods", "mods: %s held off until Set up rebuilds code patches", name.c_str());
+            if (aoc_id == 0) NXLOG_W("mods", "mods: %s held off until Set up rebuilds code patches", name.c_str());
             off++;
             continue;
         }
         const std::filesystem::path mod_dir = dir / name;
-        const std::filesystem::path r = mod_romfs_root(mod_dir);
         ModStats st;
         st.name = name;
-        if (!r.empty()) {
-            overlay_dir(root, r, st);
-        }
-        // M4 optional mod.json option sub-layers (mods/.mod_layers.tsv): applied after base romfs in declared order.
         auto lit = extra_layers.find(name);
-        if (lit != extra_layers.end()) {
-            for (const std::string& rel : lit->second) {
-                std::error_code lec;
-                const std::filesystem::path opt_dir = mod_dir / std::filesystem::path(rel);
-                const std::filesystem::file_status fst = std::filesystem::symlink_status(opt_dir, lec);
-                if (lec || std::filesystem::is_symlink(fst) || !std::filesystem::is_directory(fst)) {
-                    NXLOG_W("mods", "mods: %s: option layer %s missing or invalid: skipped", name.c_str(), rel.c_str());
-                    continue;
-                }
-                const std::filesystem::path use_dir = std::filesystem::is_directory(opt_dir / "romfs", lec) ? (opt_dir / "romfs") : opt_dir;
-                overlay_dir(root, use_dir, st);
-                const std::filesystem::path opt_ard = opt_dir / ".ard";
-                if (std::filesystem::is_directory(opt_ard, lec)) {
-                    for (std::filesystem::recursive_directory_iterator it(opt_ard, lec), end; !lec && it != end; it.increment(lec)) {
-                        if (!it->is_regular_file(lec)) continue;
-                        std::string a_rel;
-                        if (!to_utf8(it->path().lexically_relative(opt_ard).wstring(), a_rel)) continue;
-                        if (a_rel.size() < 5 || a_rel.compare(a_rel.size() - 4, 4, ".rec") != 0) continue;
-                        a_rel.resize(a_rel.size() - 4);
-                        for (char& c : a_rel) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
-                        out.recs[a_rel] = long_path(it->path().wstring());
+        if (aoc_id == 0) {
+            const std::filesystem::path r = mod_romfs_root(mod_dir);
+            if (!r.empty()) {
+                overlay_dir(root, r, st);
+            }
+            // M4 optional mod.json option sub-layers (mods/.mod_layers.tsv): applied after base romfs in declared order.
+            if (lit != extra_layers.end()) {
+                for (const std::string& rel : lit->second) {
+                    std::error_code lec;
+                    const std::filesystem::path opt_dir = mod_dir / std::filesystem::path(rel);
+                    const std::filesystem::file_status fst = std::filesystem::symlink_status(opt_dir, lec);
+                    if (lec || std::filesystem::is_symlink(fst) || !std::filesystem::is_directory(fst)) {
+                        NXLOG_W("mods", "mods: %s: option layer %s missing or invalid: skipped", name.c_str(), rel.c_str());
+                        continue;
+                    }
+                    const std::filesystem::path use_dir = std::filesystem::is_directory(opt_dir / "romfs", lec)
+                        ? (opt_dir / "romfs")
+                        : (is_dlc_only_option_dir(opt_dir) ? std::filesystem::path() : opt_dir);
+                    if (!use_dir.empty()) overlay_dir(root, use_dir, st);
+                    const std::filesystem::path opt_ard = opt_dir / ".ard";
+                    if (std::filesystem::is_directory(opt_ard, lec)) {
+                        for (std::filesystem::recursive_directory_iterator it(opt_ard, lec), end; !lec && it != end; it.increment(lec)) {
+                            if (!it->is_regular_file(lec)) continue;
+                            std::string a_rel;
+                            if (!to_utf8(it->path().lexically_relative(opt_ard).wstring(), a_rel)) continue;
+                            if (a_rel.size() < 5 || a_rel.compare(a_rel.size() - 4, 4, ".rec") != 0) continue;
+                            a_rel.resize(a_rel.size() - 4);
+                            for (char& c : a_rel) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+                            out.recs[a_rel] = long_path(it->path().wstring());
+                        }
                     }
                 }
             }
-        }
-        if (r.empty() && lit == extra_layers.end()) {
-            NXLOG_W("mods", "mods: %s has no romfs folder: skipped", name.c_str());
-            continue;
-        }
-        // Pre-built archive records and optional bf2.arh overrides for this mod
-        {
-            uint64_t this_tail_base = 0;
-            bool this_has_tail = false;
-            std::error_code rec_ec;
-            const std::filesystem::path recs_dir = (dir / name) / ".ard";
-            if (std::filesystem::is_directory(recs_dir, rec_ec)) {
-                size_t before = out.recs.size();
-                for (std::filesystem::recursive_directory_iterator it(recs_dir, rec_ec), end; !rec_ec && it != end; it.increment(rec_ec)) {
-                    if (!it->is_regular_file(rec_ec)) continue;
-                    std::string rel;
-                    if (!to_utf8(it->path().lexically_relative(recs_dir).wstring(), rel)) continue;
-                    if (rel.size() < 5 || rel.compare(rel.size() - 4, 4, ".rec") != 0) continue;
-                    rel.resize(rel.size() - 4);
-                    for (char& c : rel) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
-                    out.recs[rel] = long_path(it->path().wstring());
+            if (r.empty() && lit == extra_layers.end()) {
+                if (!is_dlc_only_option_dir(mod_dir)) {
+                    NXLOG_W("mods", "mods: %s has no romfs folder: skipped", name.c_str());
                 }
-                NXLOG_I("mods", "mods: %s: %zu archive record(s)", name.c_str(), out.recs.size() - before);
-                std::error_code tail_ec;
-                const std::filesystem::path tail = recs_dir / "append.bin";
-                if (std::filesystem::is_regular_file(tail, tail_ec)) {
-                    const uint64_t sz = std::filesystem::file_size(tail, tail_ec);
-                    if (!tail_ec && sz > 0) {
-                        this_tail_base = out.tail_size;
-                        this_has_tail = true;
-                        out.tails.push_back(TailSlice{long_path(tail.wstring()), this_tail_base, sz, name});
-                        out.tail_size += sz;
-                        NXLOG_I("mods", "mods: %s: %llu byte(s) appended after the archive (+0x%llx)",
-                                name.c_str(), static_cast<unsigned long long>(sz), static_cast<unsigned long long>(this_tail_base));
+                continue;
+            }
+            // Pre-built archive records and optional bf2.arh overrides for this mod
+            {
+                uint64_t this_tail_base = 0;
+                bool this_has_tail = false;
+                std::error_code rec_ec;
+                const std::filesystem::path recs_dir = mod_dir / ".ard";
+                if (std::filesystem::is_directory(recs_dir, rec_ec)) {
+                    size_t before = out.recs.size();
+                    for (std::filesystem::recursive_directory_iterator it(recs_dir, rec_ec), end; !rec_ec && it != end; it.increment(rec_ec)) {
+                        if (!it->is_regular_file(rec_ec)) continue;
+                        std::string rel;
+                        if (!to_utf8(it->path().lexically_relative(recs_dir).wstring(), rel)) continue;
+                        if (rel.size() < 5 || rel.compare(rel.size() - 4, 4, ".rec") != 0) continue;
+                        rel.resize(rel.size() - 4);
+                        for (char& c : rel) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+                        out.recs[rel] = long_path(it->path().wstring());
+                    }
+                    NXLOG_I("mods", "mods: %s: %zu archive record(s)", name.c_str(), out.recs.size() - before);
+                    std::error_code tail_ec;
+                    const std::filesystem::path tail = recs_dir / "append.bin";
+                    if (std::filesystem::is_regular_file(tail, tail_ec)) {
+                        const uint64_t sz = std::filesystem::file_size(tail, tail_ec);
+                        if (!tail_ec && sz > 0) {
+                            this_tail_base = out.tail_size;
+                            this_has_tail = true;
+                            out.tails.push_back(TailSlice{long_path(tail.wstring()), this_tail_base, sz, name});
+                            out.tail_size += sz;
+                            NXLOG_I("mods", "mods: %s: %llu byte(s) appended after the archive (+0x%llx)",
+                                    name.c_str(), static_cast<unsigned long long>(sz), static_cast<unsigned long long>(this_tail_base));
+                        }
                     }
                 }
+                std::error_code arh_ec;
+                const std::filesystem::path mod_arh = r / "bf2.arh";
+                if (std::filesystem::is_regular_file(mod_arh, arh_ec)) {
+                    out.arh_layers.push_back(ArhLayer{long_path(mod_arh.wstring()), this_tail_base, this_has_tail, name});
+                }
             }
-            std::error_code arh_ec;
-            const std::filesystem::path mod_arh = r / "bf2.arh";
-            if (std::filesystem::is_regular_file(mod_arh, arh_ec)) {
-                out.arh_layers.push_back(ArhLayer{long_path(mod_arh.wstring()), this_tail_base, this_has_tail, name});
+            NXLOG_I("mods", "mods: %s: %u file(s), %u replaced, %u added", name.c_str(), st.files, st.replaced, st.added);
+            applied++;
+        } else {
+            const std::filesystem::path r = mod_dlc_romfs_root(mod_dir, aoc_id);
+            if (!r.empty()) {
+                overlay_dir(root, r, st);
             }
+            if (lit != extra_layers.end()) {
+                for (const std::string& rel : lit->second) {
+                    std::error_code lec;
+                    const std::filesystem::path opt_dir = mod_dir / std::filesystem::path(rel);
+                    const std::filesystem::file_status fst = std::filesystem::symlink_status(opt_dir, lec);
+                    if (lec || std::filesystem::is_symlink(fst) || !std::filesystem::is_directory(fst)) {
+                        NXLOG_W("mods", "mods: aoc %s: %s: option layer %s missing or invalid: skipped",
+                                aoc_hex.c_str(), name.c_str(), rel.c_str());
+                        continue;
+                    }
+                    const std::filesystem::path opt_r = mod_dlc_romfs_root(opt_dir, aoc_id);
+                    if (!opt_r.empty()) overlay_dir(root, opt_r, st);
+                }
+            }
+            if (st.files == 0 && r.empty()) continue;
+            NXLOG_I("mods", "mods: aoc %s: %s: %u file(s), %u replaced, %u added",
+                    aoc_hex.c_str(), name.c_str(), st.files, st.replaced, st.added);
+            applied++;
         }
-        NXLOG_I("mods", "mods: %s: %u file(s), %u replaced, %u added", name.c_str(), st.files, st.replaced, st.added);
-        applied++;
     }
-    NXLOG_I("mods", "mods: %u enabled, %u disabled, %u named in [mods] order", applied, off, static_cast<uint32_t>(order.size()));
-    if (!out.recs.empty()) NXLOG_I("mods", "mods: %zu archive record(s) from .ard folders", out.recs.size());
+    if (aoc_id == 0) {
+        NXLOG_I("mods", "mods: %u enabled, %u disabled, %u named in [mods] order", applied, off, static_cast<uint32_t>(order.size()));
+        if (!out.recs.empty()) NXLOG_I("mods", "mods: %zu archive record(s) from .ard folders", out.recs.size());
+    } else if (applied > 0) {
+        NXLOG_I("mods", "mods: aoc %s: %u enabled, %u disabled", aoc_hex.c_str(), applied, off);
+    }
     return out;
 }
 
@@ -681,7 +736,7 @@ struct Layout {
 };
 
 // Lays out the host folder: entries sorted by full path in each table, file data in that order, 16-byte aligned.
-bool make_layout(const std::string& host_dir, Layout& L, std::string* err) {
+bool make_layout(const std::string& host_dir, uint64_t aoc_id, Layout& L, std::string* err) {
     std::string msg;
     std::wstring wdir;
     const bool packaged = nup::is_nup(host_dir);
@@ -709,34 +764,39 @@ bool make_layout(const std::string& host_dir, Layout& L, std::string* err) {
     else {
         std::wstring vanilla_arh;
         uint64_t vanilla_ard_size = 0;
-        for (const Node& k : root.kids) {
-            if (!k.is_dir && k.name == "bf2.arh") vanilla_arh = k.host;
-            if (!k.is_dir && k.name == "bf2.ard") vanilla_ard_size = k.size;
-        }
-        ModsResult mr = apply_mods(root, abs);
-        L.ard_recs = std::move(mr.recs);
-        if (!mr.tails.empty() && mr.tail_size > 0) {
-            // The image is ours to build, so the archive file can simply be longer than the archive: the bytes past the
-            // real size come from each mod's append.bin slice in order, and the repointed entries read them. Nothing copies 15 GB.
-            bool grew = false;
-            for (Node& k : root.kids) {
-                if (k.is_dir || k.name != "bf2.ard") continue;
-                k.size += mr.tail_size;
-                L.ard_tails = std::move(mr.tails);
-                L.ard_tail_size = mr.tail_size;
-                grew = true;
-                NXLOG_I("mods", "mods: bf2.ard grown by %llu byte(s) across %zu tail slice(s)",
-                        static_cast<unsigned long long>(mr.tail_size), L.ard_tails.size());
-                break;
+        if (aoc_id == 0) {
+            for (const Node& k : root.kids) {
+                if (!k.is_dir && k.name == "bf2.arh") vanilla_arh = k.host;
+                if (!k.is_dir && k.name == "bf2.ard") vanilla_ard_size = k.size;
             }
-            if (!grew) NXLOG_W("mods", "mods: append.bin present (%zu slice(s)) but this romfs has no bf2.ard", mr.tails.size());
         }
-        if (mr.arh_layers.size() > 1 && !vanilla_arh.empty() && compose_arh_layers(vanilla_arh, vanilla_ard_size, mr.arh_layers, L.blob)) {
-            for (Node& k : root.kids) {
-                if (k.is_dir || k.name != "bf2.arh") continue;
-                k.is_blob = true;
-                k.size = L.blob.size();
-                break;
+        ModsResult mr = apply_mods(root, abs, aoc_id);
+        sort_tree(root);
+        if (aoc_id == 0) {
+            L.ard_recs = std::move(mr.recs);
+            if (!mr.tails.empty() && mr.tail_size > 0) {
+                // The image is ours to build, so the archive file can simply be longer than the archive: the bytes past the
+                // real size come from each mod's append.bin slice in order, and the repointed entries read them. Nothing copies 15 GB.
+                bool grew = false;
+                for (Node& k : root.kids) {
+                    if (k.is_dir || k.name != "bf2.ard") continue;
+                    k.size += mr.tail_size;
+                    L.ard_tails = std::move(mr.tails);
+                    L.ard_tail_size = mr.tail_size;
+                    grew = true;
+                    NXLOG_I("mods", "mods: bf2.ard grown by %llu byte(s) across %zu tail slice(s)",
+                            static_cast<unsigned long long>(mr.tail_size), L.ard_tails.size());
+                    break;
+                }
+                if (!grew) NXLOG_W("mods", "mods: append.bin present (%zu slice(s)) but this romfs has no bf2.ard", mr.tails.size());
+            }
+            if (mr.arh_layers.size() > 1 && !vanilla_arh.empty() && compose_arh_layers(vanilla_arh, vanilla_ard_size, mr.arh_layers, L.blob)) {
+                for (Node& k : root.kids) {
+                    if (k.is_dir || k.name != "bf2.arh") continue;
+                    k.is_blob = true;
+                    k.size = L.blob.size();
+                    break;
+                }
             }
         }
     }
@@ -1056,9 +1116,9 @@ struct RomfsImage::Impl {
 RomfsImage::RomfsImage() : p_(std::make_unique<Impl>()) {}
 RomfsImage::~RomfsImage() = default;
 
-bool RomfsImage::build(const std::string& host_dir, std::string* err) {
+bool RomfsImage::build(const std::string& host_dir, std::string* err, uint64_t aoc_id) {
     Layout fresh;
-    const bool ok = make_layout(host_dir, fresh, err);
+    const bool ok = make_layout(host_dir, aoc_id, fresh, err);
     std::lock_guard<std::mutex> lk(p_->mu);
     p_->cache.clear();
     p_->l = ok ? std::move(fresh) : Layout{};

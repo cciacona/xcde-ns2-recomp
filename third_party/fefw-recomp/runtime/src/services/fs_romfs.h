@@ -22,7 +22,8 @@ public:
     // Scans `host_dir` (recursively; names are taken as UTF-8 from the host paths) and builds the tables. `host_dir` may also name a .nup
     // package (nxrt/nup.h): its RomFS is served from the package file. False with *err set when the
     // folder does not exist or an entry cannot be described. Replaces an earlier build.
-    bool build(const std::string& host_dir, std::string* err = nullptr);
+    // Non-zero aoc_id applies matching add-on mod overlays from [fs] mods.
+    bool build(const std::string& host_dir, std::string* err = nullptr, uint64_t aoc_id = 0);
     bool built() const;
     uint64_t size() const;                                  // total image size in bytes
     // Copies [offset, offset + len) of the image into dst. False when the range is outside the image or a host file cannot be read
