@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Post-present colour grading and HDR10 encode/composite pass for foreign renderers (n2den NVN-HLE).
-// Runs directly inside the presented frame's command buffer using Vulkan 1.0 render passes and barriers
-// so it does not require VK_KHR_dynamic_rendering or VK_KHR_synchronization2 on the foreign device.
+// Uses Vulkan 1.0 render passes and barriers so the foreign device needs neither dynamic rendering nor sync2.
 #pragma once
 #include <volk.h>
 
@@ -20,7 +19,6 @@ bool foreign_is_hdr10(VkFormat fmt);
 HdrState resolve_foreign_hdr_state(const HdrSettings& cfg, VkFormat swapchain_format, bool display_hdr,
                                    float display_peak_nits, float display_sdr_white_nits);
 
-// Exact 112-byte fragment push constant layout of kOutEncodeFrag in extras_shaders.inc.
 struct ForeignEncodeConstants {
     float pic[4];
     float crop[4];
@@ -36,7 +34,6 @@ ForeignEncodeConstants build_foreign_encode_push(uint32_t width, uint32_t height
                                                  float paper_white_nits, float peak_nits, float expand_ratio,
                                                  bool deband, const PictureLive& pic, const HdrPatternLive& pat);
 
-// Exact 16-byte fragment push constant layout of kOverlayCompositeFrag in extras_shaders.inc.
 struct ForeignCompositeConstants {
     float p[4];
 };
@@ -59,19 +56,17 @@ public:
     VkRenderPass ui_pass() const { return ui_pass_; }
     VkFramebuffer ui_framebuffer() const { return ui_fb_; }
 
-    // Ensures extent-dependent intermediate targets (and UI framebuffer in HDR10 mode) exist.
+    // Recreates extent targets on resize (waits for device idle under lock_queue).
     bool ensure_extent(VkExtent2D extent, void (*lock_queue)(bool) = nullptr);
 
-    // Copies/encodes `dst_image` (currently in GENERAL) back into `dst_fb` using live PictureLive,
-    // HdrState, and HdrPatternLive settings. Zero-cost no-op in SDR when picture & pattern are inactive.
+    // Applies live picture/HDR10 pass to dst_image (GENERAL) in place; no-op in SDR when picture is neutral.
     void apply(VkCommandBuffer cmd, VkImage dst_image, VkFramebuffer dst_fb, VkExtent2D extent,
                void (*lock_queue)(bool) = nullptr);
 
     // Transitions the RGBA8 UI target to COLOR_ATTACHMENT_OPTIMAL before rendering ui_pass().
     void begin_ui(VkCommandBuffer cmd);
 
-    // Transitions the RGBA8 UI target from COLOR_ATTACHMENT_OPTIMAL to SHADER_READ_ONLY_OPTIMAL,
-    // blends it over `dst_fb` encoded at paper_white_nits/peak_nits, and leaves `dst_image` in GENERAL.
+    // Transitions UI target to SHADER_READ_ONLY_OPTIMAL, blends over dst_fb in HDR10, and keeps dst_image in GENERAL.
     void composite_ui(VkCommandBuffer cmd, VkImage dst_image, VkFramebuffer dst_fb, VkExtent2D extent,
                       float paper_white_nits, float peak_nits);
 

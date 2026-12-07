@@ -26,9 +26,8 @@ const SECTIONS = [
       { id: 'operation_mode', type: 'select', label: 'settings.opMode.label', sec: 'am', key: 'operation_mode', def: 'docked',
         options: [['docked', 'settings.opMode.docked'], ['handheld', 'settings.opMode.handheld']],
         hint: 'settings.opMode.hint' },
-      // NVN-HLE draws XC:DE: its own upscaler, DLSS model, window scaler and VSync ([nvnhle] in nxrt.ini; the in-game F1
-      // Graphics page writes the same keys), plus HDR10 output ([hdr] mode in controls.ini, shared with F1). The built-in
-      // runtime renderer's TAAU/FSR 3/frame generation options do not reach NVN-HLE and are not offered.
+      // NVN-HLE owns XC:DE's upscaler, DLSS model, window scaler, and VSync ([nvnhle] in nxrt.ini) plus HDR10 ([hdr] mode
+      // in controls.ini, shared with F1); built-in renderer TAAU/FSR 3/frame-gen options do not reach NVN-HLE.
       { id: 'nh_upscaler', type: 'select', label: 'settings.nhUpscaler.label', sec: 'nvnhle', key: 'upscaler', def: 'console',
         options: [['console', 'settings.nhUpscaler.console'], ['dlss', 'settings.nhUpscaler.dlss'],
           ['fsr3', 'settings.nhUpscaler.fsr3'], ['fsr1', 'settings.nhUpscaler.fsr1'], ['off', 'settings.nhUpscaler.off']],
@@ -175,21 +174,21 @@ export async function render(el, ctx) {
   const CONTROL = {
     select: (f, x) => {
       const opts = f.options.some(([v]) => String(v) === String(x)) ? f.options : [...f.options, [x, x]];
-      return `<select data-f="${f.id}" ${dis(f)}>${opts.map(([v, l]) => `<option value="${esc(v)}" ${String(v) === String(x) ? 'selected' : ''}>${esc(optName(l))}</option>`).join('')}</select>`;
+      return `<select id="field-${f.id}" data-f="${f.id}" ${dis(f)}>${opts.map(([v, l]) => `<option value="${esc(v)}" ${String(v) === String(x) ? 'selected' : ''}>${esc(optName(l))}</option>`).join('')}</select>`;
     },
-    toggle: (f, x) => `<label class="switch"><input type="checkbox" data-f="${f.id}" ${x ? 'checked' : ''} ${dis(f)}>${esc(t(x ? f.onLabel || 'common.on' : f.offLabel || 'common.off'))}</label>`,
-    size: (f, x) => `<input type="number" data-f="${f.id}" data-part="w" min="320" max="16384" value="${esc(x.w)}" ${dis(f)}><span class="unit">x</span><input type="number" data-f="${f.id}" data-part="h" min="320" max="16384" value="${esc(x.h)}" ${dis(f)}>`,
-    autonum: (f, x) => `<label class="switch"><input type="checkbox" data-f="${f.id}" data-part="auto" ${x.auto ? 'checked' : ''} ${dis(f)}>${esc(optName(f.autoLabel))}</label><input type="number" data-f="${f.id}" data-part="num" min="${f.min}" max="${f.max}" value="${esc(x.num)}" ${x.auto || !exists[f.file] ? 'disabled' : ''}><span class="unit">${esc(optName(f.unit))}</span>`,
-    range: (f, x) => `<input type="range" data-f="${f.id}" min="0" max="100" step="1" value="${x}" ${dis(f)}><span class="unit" data-readout="${f.id}" style="min-width: 3.5ch; text-align: right">${x}${esc(optName(f.unit || '%'))}</span>`,
-    text: (f, x) => `<input type="text" data-f="${f.id}" spellcheck="false" placeholder="${esc(f.placeholder ? optName(f.placeholder) : '')}" value="${esc(x)}" ${dis(f)}>`,
-    number: (f, x) => `<input type="number" data-f="${f.id}" min="${f.min}" max="${f.max}" value="${esc(x)}" ${dis(f)}>`,
-    path: (f, x) => `<input type="text" data-f="${f.id}" spellcheck="false" placeholder="${esc(f.placeholder ? optName(f.placeholder) : '')}" value="${esc(x)}" ${dis(f)}><button class="btn" data-browse="${f.id}" ${dis(f)}>${icon('folder-open')}${esc(t('common.browse'))}</button>`,
-    language: (f, x) => `<select data-f="${f.id}">${listLangs().map((l) => `<option value="${esc(l.code)}" ${l.code === x ? 'selected' : ''}>${esc(l.name)}</option>`).join('')}</select>`,
+    toggle: (f, x) => `<label class="switch"><input id="field-${f.id}" type="checkbox" data-f="${f.id}" ${x ? 'checked' : ''} ${dis(f)}>${esc(t(x ? f.onLabel || 'common.on' : f.offLabel || 'common.off'))}</label>`,
+    size: (f, x) => `<input id="field-${f.id}" type="number" data-f="${f.id}" data-part="w" min="320" max="16384" value="${esc(x.w)}" ${dis(f)}><span class="unit">x</span><input type="number" data-f="${f.id}" data-part="h" min="320" max="16384" value="${esc(x.h)}" ${dis(f)}>`,
+    autonum: (f, x) => `<label class="switch"><input id="field-${f.id}" type="checkbox" data-f="${f.id}" data-part="auto" ${x.auto ? 'checked' : ''} ${dis(f)}>${esc(optName(f.autoLabel))}</label><input type="number" data-f="${f.id}" data-part="num" min="${f.min}" max="${f.max}" value="${esc(x.num)}" ${x.auto || !exists[f.file] ? 'disabled' : ''}><span class="unit">${esc(optName(f.unit))}</span>`,
+    range: (f, x) => `<input id="field-${f.id}" type="range" data-f="${f.id}" min="0" max="100" step="1" value="${x}" ${dis(f)}><span class="unit" data-readout="${f.id}" style="min-width: 3.5ch; text-align: right">${x}${esc(optName(f.unit || '%'))}</span>`,
+    text: (f, x) => `<input id="field-${f.id}" type="text" data-f="${f.id}" spellcheck="false" placeholder="${esc(f.placeholder ? optName(f.placeholder) : '')}" value="${esc(x)}" ${dis(f)}>`,
+    number: (f, x) => `<input id="field-${f.id}" type="number" data-f="${f.id}" min="${f.min}" max="${f.max}" value="${esc(x)}" ${dis(f)}>`,
+    path: (f, x) => `<input id="field-${f.id}" type="text" data-f="${f.id}" spellcheck="false" placeholder="${esc(f.placeholder ? optName(f.placeholder) : '')}" value="${esc(x)}" ${dis(f)}><button class="btn" data-browse="${f.id}" ${dis(f)}>${icon('folder-open')}${esc(t('common.browse'))}</button>`,
+    language: (f, x) => `<select id="field-${f.id}" data-f="${f.id}">${listLangs().map((l) => `<option value="${esc(l.code)}" ${l.code === x ? 'selected' : ''}>${esc(l.name)}</option>`).join('')}</select>`,
   };
 
   const fieldHtml = (f) => `
     <div class="field">
-      <label class="name">${esc(t(f.label))}${f.hint ? `<span class="hint">${esc(t(f.hint))}</span>` : ''}${f.status && (!f.showStatus || f.showStatus(model)) ? `<span class="hint" data-status="${f.status}">${esc(t('settings.files.checking'))}</span>` : ''}</label>
+      <label class="name" for="field-${f.id}">${esc(t(f.label))}${f.hint ? `<span class="hint">${esc(t(f.hint))}</span>` : ''}${f.status && (!f.showStatus || f.showStatus(model)) ? `<span class="hint" data-status="${f.status}">${esc(t('settings.files.checking'))}</span>` : ''}</label>
       <div class="control">${CONTROL[f.type](f, model[f.id])}</div>
     </div>`;
 

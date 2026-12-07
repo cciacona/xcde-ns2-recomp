@@ -82,7 +82,9 @@ input[type="text"], input[type="number"], select {
   font: inherit;
 }
 input[type="number"] { width: 110px; }
-input:disabled, select:disabled { opacity: 0.45; }
+select:not(:disabled) { cursor: pointer; }
+select:hover:not(:disabled), input[type="text"]:hover:not(:disabled), input[type="number"]:hover:not(:disabled) { border-color: var(--color-text-dim); }
+input:disabled, select:disabled { opacity: 0.45; cursor: not-allowed; }
 input[type="range"] { flex: 1; accent-color: var(--color-accent); }
 input[type="checkbox"] { accent-color: var(--color-accent); width: 16px; height: 16px; }
 
@@ -291,3 +293,11 @@ progress::-webkit-progress-value { background: var(--color-accent); }
 /* go(page, { focus }) (main.js): the card a button sent the player to, outlined for a moment */
 .card.focus-flash { animation: focus-flash 1.6s ease-out; }
 @keyframes focus-flash { 0%, 40% { box-shadow: 0 0 0 2px var(--color-accent); } 100% { box-shadow: 0 0 0 2px transparent; } }
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}

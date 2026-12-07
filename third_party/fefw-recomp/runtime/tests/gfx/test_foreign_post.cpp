@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Pure-CPU unit tests for ForeignPost helpers (swapchain HDR10 detection, HdrState resolution,
-// encode/composite push constants, and live hdr_refresh_levels on foreign HDR10 frames).
+// Pure-CPU tests for ForeignPost helpers and foreign HDR10 level refresh.
 #include <cmath>
 
 #include "test_framework.h"

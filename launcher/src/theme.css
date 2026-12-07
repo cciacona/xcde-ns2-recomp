@@ -18,12 +18,12 @@
   --color-surface-raised: #1e2344;
   --color-surface-sunken: #0a0c19;
   --color-border: #2a3060;
-  --color-border-strong: #3b4380;
+  --color-border-strong: #5f68ab;
 
   /* text: Galaxia's warm cream on indigo */
   --color-text: #f3eee2;
   --color-text-dim: #b8b2c6;
-  --color-text-faint: #7d7a94;
+  --color-text-faint: #8e8ba8;
 
   /* brand and state: Monado red (the icon), ice-blue inlays for focus and progress */
   --color-accent: #cd302b;

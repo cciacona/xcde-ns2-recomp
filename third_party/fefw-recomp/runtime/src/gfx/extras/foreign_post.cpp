@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// ForeignPost implementation (foreign_post.h).
 #include "extras/foreign_post.h"
 
 #include <algorithm>
@@ -512,7 +511,6 @@ void ForeignPost::apply(VkCommandBuffer cmd, VkImage dst_image, VkFramebuffer ds
     const HdrState hs = hdr_state();
     const HdrSettings hdr_cfg = settings().hdr;
 
-    // Blit dst_image (GENERAL) -> copy_img_ (TRANSFER_DST_OPTIMAL).
     // Both images use non-sRGB formats, so raw encoded RGB values transfer without gamma conversion.
     transition_general(cmd, dst_image, VK_ACCESS_MEMORY_WRITE_BIT, VK_ACCESS_TRANSFER_READ_BIT,
                        VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT);

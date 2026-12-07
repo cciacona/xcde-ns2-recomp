@@ -1171,9 +1171,12 @@ void draw_hdr_group(Page& p, bool nvnhle) {
     int paper = static_cast<int>(std::lround(hdr.paper_white_nits));
     const SliderHint h_paper = hint_paper_white(paper);
     if (card_slider_i("hdr_paper", "HDR 纸白亮度", "HDR paper white",
-                      "普通白色的亮度（尼特），自动会跟随 Windows SDR 内容亮度设置。「HDR 界面亮度」为自动时，界面也使用此亮度。\n\n调整此项，直到云和雪等白色的东西明亮干净，看起来又不累眼。",
-                      "Standard white luminance in nits. The UI uses it too while HDR UI brightness is on Auto.\n\n"
-                      "Adjust this until white things like clouds and snow look bright and clean, but comfortable to look at.",
+                      nvnhle ? "普通白色的亮度（尼特），自动会跟随 Windows SDR 内容亮度设置，也用于 F1 菜单亮度。\n\n调整此项，直到云和雪等白色的东西明亮干净，看起来又不累眼。"
+                             : "普通白色的亮度（尼特），自动会跟随 Windows SDR 内容亮度设置。「HDR 界面亮度」为自动时，界面也使用此亮度。\n\n调整此项，直到云和雪等白色的东西明亮干净，看起来又不累眼。",
+                      nvnhle ? "Standard white luminance in nits (Auto follows Windows SDR content brightness; also sets the F1 overlay brightness).\n\n"
+                               "Adjust this until white things like clouds and snow look bright and clean, but comfortable to look at."
+                             : "Standard white luminance in nits. The UI uses it too while HDR UI brightness is on Auto.\n\n"
+                               "Adjust this until white things like clouds and snow look bright and clean, but comfortable to look at.",
                       &paper, 0, 500, 10, "%d nits", false, false, tr("自动", "Auto"), 80, hint_tag(h_paper))) {
         hdr.paper_white_nits = paper;
         mark(p);
