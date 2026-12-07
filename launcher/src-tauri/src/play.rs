@@ -235,14 +235,13 @@ fn read_launch_env(dir: &Path) -> Vec<(String, String)> {
 
 /// Defaults added since v0.1.2. Older installs keep their launch.env on update, so supply only missing values.
 /// Keep these in sync with GAME_ENV in xcde_setup.py.
+/// EDEN_NX2_EMBED_WRITE_WATCH stays off on XC:DE: its 1 MiB VAMM mappings trigger per-64 KiB GetWriteWatch polling (~1.7M calls/s).
 const XCDE_GRAPHICS_DEFAULTS: &[(&str, &str)] = &[
     ("EDEN_NX2_TRY_TEX_WRITEBACK", "2"),
     ("EDEN_NX2_NVN_FEEDBACK_REUSE", "100000"),
     ("EDEN_NX2_NVN_FEEDBACK_REUSE_PROGRAM", "1"),
     ("EDEN_NX2_NVN_HMMA_DIRECT", "1"),
     ("EDEN_NX2_NVN_HMMA_INLINE", "1"),
-    ("EDEN_NX2_EMBED_WRITE_WATCH", "1"),
-    ("NXRT_MEMORY_VAMM_WW_RUNS", "1"),
     ("NXRT_MEMORY_VAMM_RETAIN_PAGES", "1"),
 ];
 
@@ -644,6 +643,14 @@ mod tests {
             assert_eq!(envs[std::ffi::OsStr::new(key)], Some(std::ffi::OsStr::new(value)));
         }
     }
+    #[test]
+    fn package_graphics_defaults_leave_embed_write_watch_off() {
+        for &(key, _) in super::XCDE_GRAPHICS_DEFAULTS {
+            assert_ne!(key, "EDEN_NX2_EMBED_WRITE_WATCH");
+            assert_ne!(key, "NXRT_MEMORY_VAMM_WW_RUNS");
+        }
+    }
+
     use super::*;
 
     #[test]

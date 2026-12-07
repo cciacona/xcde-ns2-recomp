@@ -648,6 +648,7 @@ bool start(const StartDesc& desc, std::string* error) {
         return false;
     }
     g_active.store(true, std::memory_order_release);
+    nxrt::diag_progress();   // Streamline init and state-list preload can use most of the 10 s boot watchdog window before frame 1.
     nxrt::svc_set_vamm_retain_pages(true);
     set_proc_resolver(&Resolve);
     NXLOG_I(kTag, "n2den NVN-HLE started: %zu NVN functions, %ux%u", N2denNvnhle::FunctionCount(), desc.width, desc.height);

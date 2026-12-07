@@ -21,6 +21,7 @@ This directory is a **modified fork** of `Goldoire/fefw-recomp` (the original Gi
 
 | `file` | date | change |
 |---|---|---|
+| `runtime/src/gfx/nvn/nvn_n2den.cpp` | 2026-12-06 | call `nxrt::diag_progress()` after `N2denNvnhle::Start` so Streamline init and shader preload do not trip the 10 s boot watchdog |
 | `runtime/src/gfx/extras/foreign_post.{h,cpp}`, `runtime/src/gfx/extras/extras_state.cpp`, `runtime/src/gfx/overlay.cpp`, `runtime/src/gfx/nvn/nvn_n2den.cpp`, `runtime/src/gfx/play/{play.cpp,play_ui.cpp}`, `runtime/tests/gfx/test_foreign_post.cpp` | 2026-12-06 | add `ForeignPost` Vulkan 1.0 post-present colour grading and HDR10 encode/composite pass for NVN-HLE (`n2den`), expose Colour Grading and HDR controls and live NVN-HLE status in the F1 overlay, and add pure-CPU `foreign_post` unit tests |
 | `runtime/src/testtools/tt_core.cpp`, `runtime/tests/test_memory.cpp`, `runtime/tests/test_svc_time.cpp` | 2026-12-06 | stop freeze watchdog in `tt::shutdown()` so later `watchdog` tests start cleanly, update `test_memory` section-view decommit assertions (`xc2-ns2-recomp` `9b77a4b`), and align `test_svc_time` with `time.cpp` raw-boot-tick steady clock |
 | `runtime/include/nxrt/svc.h`, `runtime/src/kernel/svc_memory.cpp`, `runtime/tests/test_svc_memory.cpp` | 2026-12-06 | add VAMM host page retention (`vamm_retain_pages` / `svc_set_vamm_retain_pages`), release retained granules/runs on `alias_alloc`, fix `vm_set` ordering before `VirtualFree`/`release_later`/`alias_free`, and add unit tests |

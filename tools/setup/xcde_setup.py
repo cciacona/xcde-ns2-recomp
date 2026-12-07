@@ -93,11 +93,7 @@ GAME_ENV.update({
     #   picture). NVIDIA only: NVN-HLE ignores it on other GPUs.
     "EDEN_NX2_NVN_HMMA_DIRECT": "1",
     "EDEN_NX2_NVN_HMMA_INLINE": "1",
-    # Pool copies in GPU memory: draws stop reading game memory over PCIe. The embed tracks the game's CPU writes with
-    # GetWriteWatch, and one reservation per MapPhysicalMemory stretch keeps that to one call per stretch instead of
-    # one per 64 KiB granule.
-    "EDEN_NX2_EMBED_WRITE_WATCH": "1",
-    "NXRT_MEMORY_VAMM_WW_RUNS": "1",
+    # Keep unmapped VAMM pages committed on NVN-HLE to avoid GPU-DMA races; EDEN_NX2_EMBED_WRITE_WATCH stays off (1 MiB chunks stall GetWriteWatch).
     "NXRT_MEMORY_VAMM_RETAIN_PAGES": "1",
 })
 

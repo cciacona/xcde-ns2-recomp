@@ -64,5 +64,15 @@ class MovedInstallTest(unittest.TestCase):
         self.assertEqual((real / "main").read_bytes(), b"hand-placed")
 
 
+class XcdeDefaultsTest(unittest.TestCase):
+    def test_embed_write_watch_defaults_stay_off(self):
+        spec = importlib.util.spec_from_file_location("xcde_setup", ROOT / "tools" / "setup" / "xcde_setup.py")
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        self.assertNotIn("EDEN_NX2_EMBED_WRITE_WATCH", module.GAME_ENV)
+        self.assertNotIn("NXRT_MEMORY_VAMM_WW_RUNS", module.GAME_ENV)
+        self.assertEqual(module.GAME_ENV.get("NXRT_MEMORY_VAMM_RETAIN_PAGES"), "1")
+
+
 if __name__ == "__main__":
     unittest.main()
