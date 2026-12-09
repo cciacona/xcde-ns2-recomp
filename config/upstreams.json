@@ -35,7 +35,7 @@
       "branch": "main",
       "no_tags": true,
       "role": "Base fefw-recomp runtime, memory/media/input fixes, setup/build tooling, and CI",
-      "synced_commit": "b67ead4930dd6d8f09180c022700f8909ad0d6c7",
+      "synced_commit": "10d5406c44440e3118706babeae928f554d65f68",
       "paths": []
     },
     {

@@ -51,6 +51,9 @@ also runs weekly (and on manual dispatch) to post an upstream status summary wit
   - `xc2-upstream` `8c630721` (Rust `ureq`/`zip` rewrite across `Cargo.lock`, `mod_import.rs`, `streamline.rs`, `update.rs`):
     kept `xcde`'s existing launcher updater/Streamline helpers untouched to avoid churn across unrelated launcher modules.
   - `xc2-upstream` `111d9f2b` Python prefill portion (`run_prefill` does not exist in `xcde` because NVN-HLE compiles shaders at runtime; the `xc2_boot.cpp` `std::_Exit(2)` fix *was* ported).
+  - `xc2-upstream` `cc631690` (`#205`) and `c8f025c7`: XC2 offline shader cache prefill (`run_prefill` does not exist in `xcde`) and `xbc1 v3` shader-cache archive tools (XC:DE compiles shaders at runtime under NVN-HLE).
+  - `xc2-upstream` `983f534b`, `1e3f0567`, `e91bca4e`, `56d59bb2`, and `9719f9e1` (`#214`): `fefw`-only NVN replay live output resolution/render-quality scaling, XC2 Path A boot hooks, and `temporal_ffx` FSR DLL path handling (XC:DE renders through `n2den` NVN-HLE).
+  - `xc2-upstream` `38db8666` (`#211`): text-input fix for XC2's navigator picker overlay (`Overlay::toggle_picker`), which is an XC2-only feature.
 - Every change under `third_party/fefw-recomp/` must be recorded in
   [third_party/fefw-recomp/MODIFICATIONS.md](../third_party/fefw-recomp/MODIFICATIONS.md).
 - Run `python tools/ci/check_invariants.py`, `python tools/ci/check_links.py`, `python tools/ci/config_table.py --check`,

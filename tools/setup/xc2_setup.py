@@ -55,6 +55,7 @@ class Runner:
         self.status = {"state": "idle", "step": "", "note": "", "started_at": now(), "steps": []}
         self.live = {"detail": "", "percent": None}
         self.last_write = 0.0
+        self._status_warned = False   # the one "cannot write status.json" line (issue #202); see write_status
         # Steps finished and steps in the page's list: the launcher paints its bar from "@progress" lines, and without
         # them it had nothing to paint (an empty bar that never moved, measured 2026-11-18).
         self.done_steps = 0
@@ -74,19 +75,32 @@ class Runner:
     def write_status(self, **kw):
         self.status.update(kw)
         self.status["updated_at"] = now()
-        if not self.dry:
-            tmp = self.status_path.with_suffix(".tmp")
-            tmp.write_text(json.dumps(self.status, indent=1), encoding="utf-8")
-            # The launcher reads status.json while the engine runs; on Windows a replace that meets its open handle fails
-            # with "Access is denied" (a finished XC:DE setup failed in its last step that way, 2026-11-26). Retry briefly.
-            for attempt in range(40):
-                try:
-                    os.replace(tmp, self.status_path)
-                    break
-                except PermissionError:
-                    if attempt == 39:
-                        raise
-                    time.sleep(0.05)
+        if self.dry:
+            return
+        text = json.dumps(self.status, indent=1)
+        tmp = self.status_path.with_suffix(".tmp")
+        last = None
+        for attempt in range(3):
+            try:
+                tmp.write_text(text, encoding="utf-8")
+                os.replace(tmp, self.status_path)
+                self._status_warned = False
+                return
+            except OSError as exc:
+                last = exc
+                if attempt < 2:
+                    time.sleep(0.15 * (attempt + 1))
+        # status.json is the launcher's progress bar and nothing else reads it: a file that is locked (the
+        # launcher polling it, an antivirus scan) or marked read-only must not fail a build that would
+        # otherwise finish. It arrived as "Setting up... failed (exit code: 1)" with nothing else wrong
+        # (issue #202, 2026-12-07: os.replace raised WinError 5 on every attempt, at the ingest step).
+        if not self._status_warned:
+            self._status_warned = True
+            try:
+                self.log("  status: cannot update %s (%s); the build continues without the progress bar"
+                         % (self.status_path, last))
+            except OSError:
+                pass
 
     def announce(self):
         """One "@progress setup <done> <total>" line: the launcher's bar, and nothing else reads it."""
