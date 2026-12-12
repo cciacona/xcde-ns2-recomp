@@ -120,4 +120,9 @@ struct FrameClock {
 void note_presented_frame();
 FrameClock frame_clock();
 
+// Live unfocused background pacing from controls.ini ([display] unfocused_fps, [audio] mute_unfocused).
+// unfocused_fps(): 0 = off, -1 = pause while unfocused, >0 = background FPS cap.
+int unfocused_fps();
+bool mute_unfocused();
+
 }  // namespace nxrt::play

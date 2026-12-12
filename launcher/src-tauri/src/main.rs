@@ -40,6 +40,8 @@ struct Config {
     /// Build processes. 0: one fewer than the CPU threads.
     jobs: u32,
     minimize_on_play: bool,
+    /// Launch xcde.exe immediately when starting the launcher (hold Shift or pass --launcher to open the UI).
+    skip_launcher: bool,
     /// do not ask GitHub for a newer release when the launcher starts
     skip_update_check: bool,
     /// Linux: the command that starts fefw.exe (Wine or Proton, e.g. `umu-run` or `wine`). Empty: Steam's own Proton if it is
@@ -1164,12 +1166,52 @@ fn restart_launcher(app: AppHandle) -> Result<(), String> {
     Ok(())
 }
 
+fn shift_held() -> bool {
+    #[cfg(windows)]
+    {
+        extern "system" {
+            fn GetAsyncKeyState(vkey: i32) -> i16;
+        }
+        unsafe { (GetAsyncKeyState(0x10) as u16 & 0x8000) != 0 }
+    }
+    #[cfg(not(windows))]
+    {
+        false
+    }
+}
+
+fn should_skip_launcher(cfg: &Config, args: &[String], page_env: &str, shift: bool) -> bool {
+    cfg.skip_launcher
+        && page_env.trim().is_empty()
+        && !shift
+        && !args.iter().any(|a| a == "--launcher" || a == "--no-skip")
+}
+
 fn main() {
     if package_tools().is_some() {
         update::cleanup(&exe_dir());
     }
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
+        .setup(|app| {
+            let cfg = load_config(app.handle());
+            let args: Vec<String> = std::env::args().collect();
+            let page_env = std::env::var("XCDE_LAUNCHER_PAGE").unwrap_or_default();
+            if should_skip_launcher(&cfg, &args, &page_env, shift_held()) {
+                if let Ok(p) = paths(&cfg) {
+                    if setup::complete(&p) {
+                        let _ = settings::ensure_play_paths(&p.game_dir, &p);
+                        if play::spawn_direct(&p, &exe_dir(), &cfg.runner).is_ok() {
+                            if let Some(w) = app.get_webview_window("main") {
+                                let _ = w.hide();
+                            }
+                            std::process::exit(0);
+                        }
+                    }
+                }
+            }
+            Ok(())
+        })
         .manage(play::PlayState::default())
         .manage(Arc::new(setup::Shared::default()))
         .manage(Arc::new(update::Shared::default()))
@@ -1268,5 +1310,17 @@ mod tests {
         let (again, _) = copy_saves(&account, &src).unwrap();
         assert_eq!(again, 2);
         let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn skip_launcher_respects_overrides() {
+        let mut cfg = Config::default();
+        assert!(!should_skip_launcher(&cfg, &[], "", false));
+        cfg.skip_launcher = true;
+        assert!(should_skip_launcher(&cfg, &["xcde-launcher.exe".into()], "", false));
+        assert!(!should_skip_launcher(&cfg, &["xcde-launcher.exe".into(), "--launcher".into()], "", false));
+        assert!(!should_skip_launcher(&cfg, &["xcde-launcher.exe".into(), "--no-skip".into()], "", false));
+        assert!(!should_skip_launcher(&cfg, &["xcde-launcher.exe".into()], "settings", false));
+        assert!(!should_skip_launcher(&cfg, &["xcde-launcher.exe".into()], "", true));
     }
 }

@@ -451,6 +451,12 @@ bool apply_fixed(Sec sec, const std::string& k, const std::string& v, Settings* 
                 if (lower(v) == "auto") { s->display.fps_cap = -1; return true; }
                 return set_int(0, 1000, &s->display.fps_cap);
             }
+            if (k == "unfocused_fps") {
+                const std::string l = lower(v);
+                if (l == "off" || l == "full" || l == "unlimited") { s->display.unfocused_fps = 0; return true; }
+                if (l == "pause" || l == "paused") { s->display.unfocused_fps = -1; return true; }
+                return set_int(-1, 120, &s->display.unfocused_fps);
+            }
             if (k == "width") return set_size(&s->display.width);
             if (k == "height") return set_size(&s->display.height);
             if (k == "keep_aspect") return set_bool(&s->display.keep_aspect);
@@ -961,6 +967,7 @@ std::string format_settings(const Settings& s) {
     kv("window_mode", s.display.window_mode);
     kv("vsync", flag(s.display.vsync));
     kv("fps_limit", s.display.fps_cap < 0 ? std::string("auto") : std::to_string(s.display.fps_cap));
+    kv("unfocused_fps", s.display.unfocused_fps < 0 ? std::string("paused") : std::to_string(s.display.unfocused_fps));
     kv("width", std::to_string(s.display.width));
     kv("height", std::to_string(s.display.height));
     kv("keep_aspect", flag(s.display.keep_aspect));

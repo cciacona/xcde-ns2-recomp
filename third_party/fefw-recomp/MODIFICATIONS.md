@@ -21,6 +21,9 @@ This directory is a **modified fork** of `Goldoire/fefw-recomp` (the original Gi
 
 | `file` | date | change |
 |---|---|---|
+| `runtime/src/services/bdat_patch.h` | 2026-12-12 | add MIT-licensed header-only Xenoblade 1/DE BDAT JSON delta patcher (`xbdat_apply`) ported from `Ivanprestef2/Monado-Reborn` (`runtime/services/bdat_patch.h`) |
+| `runtime/src/services/fs_romfs.cpp`, `runtime/tests/test_svc_fs_romfs.cpp` | 2026-12-12 | add multi-entry `Layout::blob` support, stackable mod `bdat/*.json` delta patching (base and add-on RomFS), and `[xcde] gfx_*` in-memory `lib_nx.ini` / `scene.conf` patching with unit tests |
+| `runtime/include/nxrt/play.h`, `runtime/src/gfx/play/{play_types.h,play_config.cpp,play.cpp,play_ui.cpp}`, `runtime/src/gfx/nvn/nvn_n2den.cpp` | 2026-12-12 | add `[display] unfocused_fps` (background FPS cap / pause while unfocused + F1 card) and F1 `XC:DE Shader & Post-Processing` cards for `[xcde] gfx_*` (`CONFIG.md` updated) |
 | `runtime/src/gfx/platform.cpp` | 2026-12-09 | leave the maximized state before resizing in `set_window_size()` and re-centre windowed resizes on the display usable area, keeping the title bar on screen (`xc2-ns2-recomp` `e206032b`, `370df747`) |
 | `runtime/src/services/fs_romfs.{h,cpp}`, `runtime/src/services/fs.cpp`, `runtime/tests/test_svc_fs_romfs.cpp` | 2026-12-07 | add per-title-id add-on (`aoc_id`) mod overlay support for `dlc/<id>/romfs` and emulator layouts (including option sub-layers), sort overlaid trees, and add regression test |
 | `runtime/src/gfx/nvn/nvn_n2den.cpp` | 2026-12-06 | call `nxrt::diag_progress()` after `N2denNvnhle::Start` so Streamline init and shader preload do not trip the 10 s boot watchdog |

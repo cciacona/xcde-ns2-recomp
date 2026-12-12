@@ -51,9 +51,49 @@ const SECTIONS = [
         options: [['60', 'settings.nhFps.fps60'], ['90', '90 fps'], ['120', '120 fps'], ['144', '144 fps'],
           ['165', '165 fps'], ['240', '240 fps'], ['0', 'settings.nhFps.unlocked']],
         hint: 'settings.nhFps.hint' },
+      { id: 'unfocused_fps', type: 'select', file: 'controls', label: 'settings.unfocusedFps.label', sec: 'display', key: 'unfocused_fps', def: '0',
+        options: [['0', 'settings.unfocusedFps.off'], ['paused', 'settings.unfocusedFps.paused'], ['5', '5 fps'],
+          ['10', '10 fps'], ['15', '15 fps'], ['30', '30 fps']],
+        normalize: (v) => {
+          const s = String(v).trim().toLowerCase();
+          return (s === '-1' || s === 'pause' || s === 'paused') ? 'paused' : s;
+        },
+        hint: 'settings.unfocusedFps.hint' },
       { id: 'hdr_mode', type: 'select', file: 'controls', label: 'settings.hdr.label', sec: 'hdr', key: 'mode', def: 'off',
         options: [['off', 'settings.hdr.off'], ['auto', 'settings.hdr.auto'], ['on', 'settings.hdr.on']],
         hint: 'settings.hdr.hint' },
+    ],
+  },
+  {
+    title: 'settings.sec.xcdeGfx', icon: 'gauge', file: 'game',
+    fields: [
+      { id: 'gfx_preset', type: 'select', label: 'settings.gfxPreset.label', sec: 'xcde', key: 'gfx_preset', def: 'default',
+        options: [['default', 'settings.gfxPreset.default'], ['enhanced', 'settings.gfxPreset.enhanced']],
+        hint: 'settings.gfxPreset.hint' },
+      { id: 'gfx_bloom', type: 'select', label: 'settings.gfxBloom.label', sec: 'xcde', key: 'gfx_bloom', def: 'default',
+        options: [['default', 'settings.gfxOpt.default'], ['on', 'settings.gfxOpt.on'], ['off', 'settings.gfxOpt.off']],
+        hint: 'settings.gfxBloom.hint' },
+      { id: 'gfx_ao', type: 'select', label: 'settings.gfxAo.label', sec: 'xcde', key: 'gfx_ao', def: 'default',
+        options: [['default', 'settings.gfxOpt.default'], ['on', 'settings.gfxOpt.on'], ['off', 'settings.gfxOpt.off']],
+        hint: 'settings.gfxAo.hint' },
+      { id: 'gfx_ssr', type: 'select', label: 'settings.gfxSsr.label', sec: 'xcde', key: 'gfx_ssr', def: 'default',
+        options: [['default', 'settings.gfxOpt.default'], ['on', 'settings.gfxOpt.on'], ['off', 'settings.gfxOpt.off']],
+        hint: 'settings.gfxSsr.hint' },
+      { id: 'gfx_godrays', type: 'select', label: 'settings.gfxGodrays.label', sec: 'xcde', key: 'gfx_godrays', def: 'default',
+        options: [['default', 'settings.gfxOpt.default'], ['on', 'settings.gfxOpt.on'], ['off', 'settings.gfxOpt.off']],
+        hint: 'settings.gfxGodrays.hint' },
+      { id: 'gfx_shadow_clouds', type: 'select', label: 'settings.gfxShadowClouds.label', sec: 'xcde', key: 'gfx_shadow_clouds', def: 'default',
+        options: [['default', 'settings.gfxOpt.default'], ['on', 'settings.gfxOpt.on'], ['off', 'settings.gfxOpt.off']],
+        hint: 'settings.gfxShadowClouds.hint' },
+      { id: 'gfx_taa', type: 'select', label: 'settings.gfxTaa.label', sec: 'xcde', key: 'gfx_taa', def: 'default',
+        options: [['default', 'settings.gfxOpt.default'], ['on', 'settings.gfxOpt.on'], ['off', 'settings.gfxOpt.off']],
+        hint: 'settings.gfxTaa.hint' },
+      { id: 'gfx_motion_blur', type: 'select', label: 'settings.gfxMotionBlur.label', sec: 'xcde', key: 'gfx_motion_blur', def: 'default',
+        options: [['default', 'settings.gfxOpt.default'], ['on', 'settings.gfxOpt.on'], ['off', 'settings.gfxOpt.off']],
+        hint: 'settings.gfxMotionBlur.hint' },
+      { id: 'gfx_dof', type: 'select', label: 'settings.gfxDof.label', sec: 'xcde', key: 'gfx_dof', def: 'default',
+        options: [['default', 'settings.gfxOpt.default'], ['on', 'settings.gfxOpt.on'], ['off', 'settings.gfxOpt.off']],
+        hint: 'settings.gfxDof.hint' },
     ],
   },
   {
@@ -104,6 +144,7 @@ const SECTIONS = [
       { id: 'game_dir', type: 'path', label: 'settings.gameDir.label', sec: '', key: 'game_dir', def: '', placeholder: 'settings.gameDir.placeholder', hint: 'settings.gameDir.hint' },
       { id: 'jobs', type: 'number', label: 'settings.jobs.label', sec: '', key: 'jobs', def: '0', min: 0, max: 256, hint: 'settings.jobs.hint' },
       { id: 'minimize_on_play', type: 'toggle', label: 'settings.minimizeOnPlay.label', sec: '', key: 'minimize_on_play', def: '0' },
+      { id: 'skip_launcher', type: 'toggle', label: 'settings.skipLauncher.label', sec: '', key: 'skip_launcher', def: '0', hint: 'settings.skipLauncher.hint' },
     ],
   },
 ];
@@ -118,7 +159,7 @@ const optName = (label) => (String(label).includes('.') ? t(label) : label);
 export async function render(el, ctx) {
   const [cfg, status] = await Promise.all([api('get_config'), api('game_status')]);
   const data = await api('read_settings').catch(() => ({ game_dir: '', game: {}, controls: {}, controls_exists: false }));
-  const files = { game: data.game, controls: data.controls, config: { repo_dir: cfg.repo_dir, game_dir: cfg.game_dir, jobs: String(cfg.jobs || 0), minimize_on_play: cfg.minimize_on_play ? '1' : '0', runner: cfg.runner || '' } };
+  const files = { game: data.game, controls: data.controls, config: { repo_dir: cfg.repo_dir, game_dir: cfg.game_dir, jobs: String(cfg.jobs || 0), minimize_on_play: cfg.minimize_on_play ? '1' : '0', skip_launcher: cfg.skip_launcher ? '1' : '0', runner: cfg.runner || '' } };
   const exists = { game: true, controls: data.controls_exists, config: true };
   const keyOf = (f, k) => (f.file === 'config' ? k : `${f.sec}.${k}`);
   const get = (f, k, def) => files[f.file][keyOf(f, k)] ?? def;
@@ -504,7 +545,7 @@ export async function render(el, ctx) {
     for (const f of dirtyFields()) {
       for (const [sec, key, value] of WRITE[f.type](f, model[f.id])) {
         if (f.file === 'config') {
-          cfgNew[key] = key === 'minimize_on_play' ? value === '1' : key === 'jobs' ? parseInt(value, 10) || 0 : key === 'runner' ? String(value).trim() : fwd(value);
+          cfgNew[key] = (key === 'minimize_on_play' || key === 'skip_launcher') ? value === '1' : key === 'jobs' ? parseInt(value, 10) || 0 : key === 'runner' ? String(value).trim() : fwd(value);
         } else {
           edits.push({ file: f.file, section: sec, key, value });
         }

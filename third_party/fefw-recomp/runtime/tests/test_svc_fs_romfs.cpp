@@ -1081,3 +1081,169 @@ NXTEST(romfs_mods_aoc_overlay_and_option_layers) {
     REQUIRE(o.walk(files, dirs));
     o.check_layout(dirs.size(), files.size());
 }
+
+TEST(romfs_bdat_json_delta_patches_stack_and_override) {
+    TempDir t("bdat_patch");
+    const auto base_rom = t.root / "base" / "romfs";
+    const auto aoc_rom = t.root / "dlc" / "0100ff500e34b001" / "romfs";
+    const auto mods = t.root / "mods";
+    std::error_code ec;
+    std::filesystem::create_directories(base_rom / "bdat", ec);
+    std::filesystem::create_directories(aoc_rom / "bdat", ec);
+    std::filesystem::create_directories(mods / "LowMod" / "bdat", ec);
+    std::filesystem::create_directories(mods / "HighMod" / "bdat", ec);
+    std::filesystem::create_directories(mods / "HighMod" / "dlc" / "0100ff500e34b001" / "bdat", ec);
+
+    // Build a minimal valid 152-byte unscrambled 1-table BDAT binary ("demo_tbl", base_id=1, 2 rows: u16 hp, f32 spd, str name).
+    std::vector<uint8_t> bdat(0x98, 0);
+    auto w16 = [&](size_t off, uint16_t v) {
+        bdat[off + 0] = static_cast<uint8_t>(v & 0xFF);
+        bdat[off + 1] = static_cast<uint8_t>(v >> 8);
+    };
+    auto w32 = [&](size_t off, uint32_t v) {
+        for (int i = 0; i < 4; ++i) bdat[off + i] = static_cast<uint8_t>((v >> (8 * i)) & 0xFF);
+    };
+    auto wf32 = [&](size_t off, float f) { std::memcpy(bdat.data() + off, &f, 4); };
+
+    w32(0x00, 1);
+    w32(0x04, static_cast<uint32_t>(bdat.size()));
+    w32(0x08, 0x10);
+
+    const size_t o = 0x10;
+    std::memcpy(bdat.data() + o, "BDAT", 4);
+    w16(o + 4, 0);       // flags (unscrambled)
+    w16(o + 6, 0x24);    // names_off
+    w16(o + 8, 12);      // row_size
+    w16(o + 10, 0x60);   // hash_off
+    w16(o + 14, 0x60);   // rows_off
+    w16(o + 16, 2);      // nrows
+    w16(o + 18, 1);      // base_id
+    w32(o + 24, 0x80);   // str_off
+    w32(o + 28, 8);      // str_len
+    w16(o + 32, 0x30);   // mem_off
+    w16(o + 34, 3);      // nmem
+
+    std::memcpy(bdat.data() + o + 0x24, "demo_tbl", 9);
+    w16(o + 0x30, 0x42); w16(o + 0x34, 0x54);
+    w16(o + 0x36, 0x48); w16(o + 0x3A, 0x57);
+    w16(o + 0x3C, 0x4E); w16(o + 0x40, 0x5B);
+    bdat[o + 0x42] = 1; bdat[o + 0x43] = 2; w16(o + 0x44, 0); w16(o + 0x46, 1);   // hp: u16 @ +0
+    bdat[o + 0x48] = 1; bdat[o + 0x49] = 8; w16(o + 0x4A, 4); w16(o + 0x4C, 1);   // spd: f32 @ +4
+    bdat[o + 0x4E] = 1; bdat[o + 0x4F] = 7; w16(o + 0x50, 8); w16(o + 0x52, 1);   // name: str @ +8
+    std::memcpy(bdat.data() + o + 0x54, "hp", 3);
+    std::memcpy(bdat.data() + o + 0x57, "spd", 4);
+    std::memcpy(bdat.data() + o + 0x5B, "name", 5);
+    w16(o + 0x60 + 0, 100); wf32(o + 0x60 + 4, 1.0f); w32(o + 0x60 + 8, 0x80);
+    w16(o + 0x6C + 0, 200); wf32(o + 0x6C + 4, 1.5f); w32(o + 0x6C + 8, 0x80);
+    std::memcpy(bdat.data() + o + 0x80, "Orig", 5);
+
+    {
+        std::ofstream f(long_path(base_rom / "bdat" / "demo.bdat"), std::ios::binary);
+        f.write(reinterpret_cast<const char*>(bdat.data()), static_cast<std::streamsize>(bdat.size()));
+    }
+    {
+        std::ofstream f(long_path(aoc_rom / "bdat" / "demo.bdat"), std::ios::binary);
+        f.write(reinterpret_cast<const char*>(bdat.data()), static_cast<std::streamsize>(bdat.size()));
+    }
+    {
+        std::ofstream f(long_path(mods / "LowMod" / "bdat" / "demo.json"), std::ios::binary);
+        f << R"({"demo_tbl":{"1":{"hp":500,"spd":2.5},"2":{"name":"LowName"}}})";
+    }
+    {
+        std::ofstream f(long_path(mods / "HighMod" / "bdat" / "demo.json"), std::ios::binary);
+        f << R"({"demo_tbl":{"1":{"hp":999},"3":{"_from":1,"spd":4.25}}})";
+    }
+    {
+        std::ofstream f(long_path(mods / "HighMod" / "dlc" / "0100ff500e34b001" / "bdat" / "demo.json"), std::ios::binary);
+        f << R"({"demo_tbl":{"1":{"hp":777}}})";
+    }
+
+    struct ConfigGuard {
+        ~ConfigGuard() { nxrt::config_clear(); }
+    } cg;
+    nxrt::config_set("fs", "romfs", utf8(base_rom).c_str());
+    nxrt::config_set("fs", "mods", utf8(mods).c_str());
+    nxrt::config_set("mods", "order", "HighMod, LowMod");
+
+    auto check_bdat = [](const RomfsImage& img, uint16_t want_hp1, uint16_t want_rows) {
+        uint64_t off = 0, sz = 0;
+        REQUIRE(img.file_extent("/bdat/demo.bdat", &off, &sz));
+        REQUIRE(sz >= 0x98);
+        std::vector<uint8_t> out(static_cast<size_t>(sz));
+        REQUIRE(img.read(off, out.data(), out.size()));
+        const uint32_t t0 = static_cast<uint32_t>(out[8]) | (static_cast<uint32_t>(out[9]) << 8) |
+                            (static_cast<uint32_t>(out[10]) << 16) | (static_cast<uint32_t>(out[11]) << 24);
+        const uint16_t rows_off = static_cast<uint16_t>(out[t0 + 14] | (out[t0 + 15] << 8));
+        const uint16_t nrows = static_cast<uint16_t>(out[t0 + 16] | (out[t0 + 17] << 8));
+        CHECK_EQ(nrows, want_rows);
+        const size_t r0 = t0 + rows_off;
+        const size_t r1 = r0 + 12;
+        const uint16_t hp1 = static_cast<uint16_t>(out[r0] | (out[r0 + 1] << 8));
+        float spd1 = 0.0f;
+        std::memcpy(&spd1, out.data() + r0 + 4, 4);
+        const uint32_t str2_off = static_cast<uint32_t>(out[r1 + 8]) | (static_cast<uint32_t>(out[r1 + 9]) << 8) |
+                                  (static_cast<uint32_t>(out[r1 + 10]) << 16) | (static_cast<uint32_t>(out[r1 + 11]) << 24);
+        CHECK_EQ(hp1, want_hp1);
+        CHECK(spd1 > 2.49f && spd1 < 2.51f);
+        CHECK_EQ(std::string(reinterpret_cast<const char*>(out.data() + t0 + str2_off)), "LowName");
+    };
+
+    RomfsImage base_img;
+    REQUIRE(build_from(base_rom, base_img));
+    check_bdat(base_img, 999, 3);
+
+    RomfsImage aoc_img;
+    std::string err;
+    REQUIRE(aoc_img.build(utf8(aoc_rom), &err, 0x0100FF500E34B001ull));
+    check_bdat(aoc_img, 777, 3);
+}
+
+TEST(romfs_xcde_gfx_ini_and_scene_conf_patching) {
+    TempDir t("xcde_gfx");
+    const auto aoc_rom = t.root / "dlc" / "0100ff500e34b001" / "romfs";
+    std::error_code ec;
+    std::filesystem::create_directories(aoc_rom / "monolib" / "shader", ec);
+    std::filesystem::create_directories(aoc_rom / "config", ec);
+
+    {
+        std::ofstream f(long_path(aoc_rom / "monolib" / "shader" / "lib_nx.ini"), std::ios::binary);
+        f << "bloom=on\n"
+             "godray_scale=1.235\n"
+             "red_Auto=on\n"
+             "toonShadowAlpha = 0.2;\n"
+             "blur2=on\n";
+    }
+    {
+        std::ofstream f(long_path(aoc_rom / "config" / "scene.conf"), std::ios::binary);
+        f << "<SceneSetting>\n  <MotBlur enable=\"true\" />\n</SceneSetting>\n";
+    }
+
+    struct ConfigGuard {
+        ~ConfigGuard() { nxrt::config_clear(); }
+    } cg;
+    nxrt::config_set("xcde", "gfx_preset", "enhanced");
+    nxrt::config_set("xcde", "gfx_bloom", "off");
+    nxrt::config_set("xcde", "gfx_motion_blur", "off");
+
+    RomfsImage img;
+    std::string err;
+    REQUIRE(img.build(utf8(aoc_rom), &err, 0x0100FF500E34B001ull));
+
+    auto read_txt = [&](const char* path) -> std::string {
+        uint64_t off = 0, sz = 0;
+        if (!img.file_extent(path, &off, &sz)) return {};
+        std::string s(static_cast<size_t>(sz), '\0');
+        if (!img.read(off, s.data(), sz)) return {};
+        return s;
+    };
+
+    const std::string ini = read_txt("/monolib/shader/lib_nx.ini");
+    CHECK(ini.find("godray_scale=1.35") != std::string::npos);
+    CHECK(ini.find("toonShadowAlpha = 0.26;") != std::string::npos);
+    CHECK(ini.find("bloom=off") != std::string::npos);
+    CHECK(ini.find("blur2=off") != std::string::npos);
+    CHECK(ini.find("red_Auto=on") != std::string::npos);
+
+    const std::string scene = read_txt("/config/scene.conf");
+    CHECK(scene.find("<MotBlur enable=\"false\" />") != std::string::npos);
+}

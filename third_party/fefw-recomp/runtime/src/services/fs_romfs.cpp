@@ -12,7 +12,9 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <cctype>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
@@ -23,6 +25,7 @@
 #include <system_error>
 #include <vector>
 
+#include "bdat_patch.h"
 #include "nxrt/config.h"
 #include "nxrt/diag.h"
 #include "nxrt/log.h"
@@ -266,11 +269,12 @@ std::filesystem::path mod_dlc_romfs_root(const std::filesystem::path& mod, uint6
     return dir(mod / id / "romfs");
 }
 
-// Keep DLC-only option sub-layers out of base RomFS when they lack a top-level romfs directory.
+// Keep DLC-only or BDAT-only option sub-layers out of base RomFS when they lack a top-level romfs directory.
 bool is_dlc_only_option_dir(const std::filesystem::path& opt_dir) {
     std::error_code ec;
     if (std::filesystem::is_directory(opt_dir / "romfs", ec)) return false;
     return std::filesystem::is_directory(opt_dir / "dlc", ec) ||
+           std::filesystem::is_directory(opt_dir / "bdat", ec) ||
            std::filesystem::is_directory(opt_dir / "atmosphere" / "contents", ec) ||
            std::filesystem::is_directory(opt_dir / "contents", ec);
 }
@@ -329,6 +333,7 @@ void overlay_dir(Node& dir, const std::filesystem::path& host, ModStats& st) {
         }
         if (kid) {
             kid->host = long_path(it->path().wstring());
+            kid->is_blob = false;
             kid->size = size;
             kid->src = 0;   // the mod file starts at 0: src is the extent inside a .nup, and mods never apply to one
             st.replaced++;
@@ -362,10 +367,16 @@ struct ArhLayer {
     std::string owner;
 };
 
+struct BdatDirEntry {
+    std::string owner;
+    std::filesystem::path dir;
+};
+
 struct ModsResult {
     std::map<std::string, std::wstring> recs;   // lower-case logical name -> <mod>/.ard/<name>.rec
     std::vector<TailSlice> tails;               // lowest -> highest priority, concatenated at ard_real_size
     std::vector<ArhLayer> arh_layers;           // lowest -> highest priority bf2.arh overrides
+    std::vector<BdatDirEntry> bdat_dirs;        // lowest -> highest priority JSON BDAT delta patch folders
     uint64_t tail_size = 0;
 };
 
@@ -476,6 +487,15 @@ ModsResult apply_mods(Node& root, const std::filesystem::path& host_abs, uint64_
             if (!r.empty()) {
                 overlay_dir(root, r, st);
             }
+            bool added_bdat = false;
+            {
+                std::error_code bec;
+                const std::filesystem::path bd = mod_dir / "bdat";
+                if (std::filesystem::is_directory(bd, bec)) {
+                    out.bdat_dirs.push_back(BdatDirEntry{name, bd});
+                    added_bdat = true;
+                }
+            }
             // M4 optional mod.json option sub-layers (mods/.mod_layers.tsv): applied after base romfs in declared order.
             if (lit != extra_layers.end()) {
                 for (const std::string& rel : lit->second) {
@@ -490,6 +510,11 @@ ModsResult apply_mods(Node& root, const std::filesystem::path& host_abs, uint64_
                         ? (opt_dir / "romfs")
                         : (is_dlc_only_option_dir(opt_dir) ? std::filesystem::path() : opt_dir);
                     if (!use_dir.empty()) overlay_dir(root, use_dir, st);
+                    const std::filesystem::path opt_bdat = opt_dir / "bdat";
+                    if (std::filesystem::is_directory(opt_bdat, lec)) {
+                        out.bdat_dirs.push_back(BdatDirEntry{name, opt_bdat});
+                        added_bdat = true;
+                    }
                     const std::filesystem::path opt_ard = opt_dir / ".ard";
                     if (std::filesystem::is_directory(opt_ard, lec)) {
                         for (std::filesystem::recursive_directory_iterator it(opt_ard, lec), end; !lec && it != end; it.increment(lec)) {
@@ -504,7 +529,7 @@ ModsResult apply_mods(Node& root, const std::filesystem::path& host_abs, uint64_
                     }
                 }
             }
-            if (r.empty() && lit == extra_layers.end()) {
+            if (r.empty() && lit == extra_layers.end() && !added_bdat) {
                 if (!is_dlc_only_option_dir(mod_dir)) {
                     NXLOG_W("mods", "mods: %s has no romfs folder: skipped", name.c_str());
                 }
@@ -555,6 +580,24 @@ ModsResult apply_mods(Node& root, const std::filesystem::path& host_abs, uint64_
             if (!r.empty()) {
                 overlay_dir(root, r, st);
             }
+            bool added_bdat = false;
+            auto collect_aoc_bdat = [&](const std::filesystem::path& base) {
+                std::error_code bec;
+                const std::filesystem::path cands[] = {
+                    base / "bdat",
+                    base / aoc_hex / "bdat",
+                    base / "contents" / aoc_hex / "bdat",
+                    base / "atmosphere" / "contents" / aoc_hex / "bdat",
+                    base / "dlc" / aoc_hex / "bdat",
+                };
+                for (const auto& c : cands) {
+                    if (std::filesystem::is_directory(c, bec)) {
+                        out.bdat_dirs.push_back(BdatDirEntry{name, c});
+                        added_bdat = true;
+                    }
+                }
+            };
+            collect_aoc_bdat(mod_dir);
             if (lit != extra_layers.end()) {
                 for (const std::string& rel : lit->second) {
                     std::error_code lec;
@@ -567,9 +610,10 @@ ModsResult apply_mods(Node& root, const std::filesystem::path& host_abs, uint64_
                     }
                     const std::filesystem::path opt_r = mod_dlc_romfs_root(opt_dir, aoc_id);
                     if (!opt_r.empty()) overlay_dir(root, opt_r, st);
+                    collect_aoc_bdat(opt_dir);
                 }
             }
-            if (st.files == 0 && r.empty()) continue;
+            if (st.files == 0 && r.empty() && !added_bdat) continue;
             NXLOG_I("mods", "mods: aoc %s: %s: %u file(s), %u replaced, %u added",
                     aoc_hex.c_str(), name.c_str(), st.files, st.replaced, st.added);
             applied++;
@@ -735,6 +779,335 @@ struct Layout {
     uint64_t ard_tail_size = 0;
 };
 
+uint64_t append_blob(Layout& L, const uint8_t* data, size_t len) {
+    const uint64_t ofs = L.blob.size();
+    L.blob.insert(L.blob.end(), data, data + len);
+    return ofs;
+}
+
+bool read_node_bytes(const Node& n, const Layout& L, std::vector<uint8_t>& out) {
+    out.clear();
+    if (n.is_dir) return false;
+    if (n.size == 0) return true;
+    if (n.is_blob) {
+        if (n.src > L.blob.size() || n.size > L.blob.size() - n.src) return false;
+        out.assign(L.blob.begin() + static_cast<size_t>(n.src),
+                   L.blob.begin() + static_cast<size_t>(n.src + n.size));
+        return true;
+    }
+    if (n.src == 0) return read_whole_host_file(n.host, out);
+    if (n.size > (128ull << 20)) return false;
+    HANDLE h = CreateFileW(n.host.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                           nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (h == INVALID_HANDLE_VALUE) return false;
+    out.resize(static_cast<size_t>(n.size));
+    uint64_t pos = 0;
+    while (pos < n.size) {
+        const DWORD chunk = static_cast<DWORD>(std::min<uint64_t>(n.size - pos, 1u << 24));
+        const uint64_t ofs = n.src + pos;
+        OVERLAPPED ov{};
+        ov.Offset = static_cast<DWORD>(ofs & 0xFFFFFFFFull);
+        ov.OffsetHigh = static_cast<DWORD>(ofs >> 32);
+        DWORD got = 0;
+        if (!ReadFile(h, out.data() + pos, chunk, &got, &ov) || got != chunk) {
+            CloseHandle(h);
+            out.clear();
+            return false;
+        }
+        pos += got;
+    }
+    CloseHandle(h);
+    return true;
+}
+
+Node* find_path(Node& root, const std::string& path) {
+    Node* cur = &root;
+    size_t i = 0;
+    while (i < path.size()) {
+        while (i < path.size() && path[i] == '/') i++;
+        if (i >= path.size()) break;
+        const size_t slash = path.find('/', i);
+        const std::string seg = path.substr(i, slash == std::string::npos ? std::string::npos : slash - i);
+        cur = find_kid(*cur, seg);
+        if (!cur) return nullptr;
+        if (slash == std::string::npos) break;
+        i = slash + 1;
+    }
+    return cur;
+}
+
+std::string ascii_lower(std::string s) {
+    for (char& c : s) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    return s;
+}
+
+std::string trim_ascii(const std::string& s) {
+    const size_t a = s.find_first_not_of(" \t\r\n");
+    if (a == std::string::npos) return {};
+    const size_t b = s.find_last_not_of(" \t\r\n");
+    return s.substr(a, b - a + 1);
+}
+
+void apply_bdat_patches(Node& root, Layout& L, const std::vector<BdatDirEntry>& bdat_dirs, uint64_t aoc_id) {
+    if (bdat_dirs.empty()) return;
+    struct BdatCtx {
+        std::string mod;
+        std::string target;
+        std::map<std::string, std::string>* owners = nullptr;
+        int logged = 0;
+        int overrides = 0;
+    };
+    auto log_cb = [](void* ud, const char* msg) {
+        auto* c = static_cast<BdatCtx*>(ud);
+        if (c->logged < 20) NXLOG_W("mods", "bdat: %s (%s): %s", c->mod.c_str(), c->target.c_str(), msg);
+        else if (c->logged == 20) NXLOG_W("mods", "bdat: %s (%s): (more problems not shown)", c->mod.c_str(), c->target.c_str());
+        c->logged++;
+    };
+    auto cell_cb = [](void* ud, const char* table, long row, const char* column) {
+        auto* c = static_cast<BdatCtx*>(ud);
+        const std::string key = c->target + "|" + table + "|" + std::to_string(row) + "|" + column;
+        auto it = c->owners->find(key);
+        if (it != c->owners->end() && it->second != c->mod) {
+            if (c->overrides < 30) {
+                NXLOG_I("mods", "bdat: %s %s row %ld %s: %s overrides %s",
+                        c->target.c_str(), table, row, column, c->mod.c_str(), it->second.c_str());
+            }
+            c->overrides++;
+        }
+        (*c->owners)[key] = c->mod;
+    };
+
+    std::map<std::string, std::string> cell_owners;
+    int total_overrides = 0;
+    for (const BdatDirEntry& ent : bdat_dirs) {
+        std::error_code ec;
+        std::vector<std::filesystem::path> jsons;
+        for (std::filesystem::recursive_directory_iterator it(ent.dir, ec), end; !ec && it != end; it.increment(ec)) {
+            if (!it->is_regular_file(ec)) continue;
+            std::string ext;
+            if (!to_utf8(it->path().extension().wstring(), ext)) continue;
+            if (ascii_lower(ext) == ".json") jsons.push_back(it->path());
+        }
+        std::sort(jsons.begin(), jsons.end());
+        for (const auto& jp : jsons) {
+            std::string rel;
+            if (!to_utf8(jp.lexically_relative(ent.dir).wstring(), rel)) continue;
+            std::replace(rel.begin(), rel.end(), '\\', '/');
+            if (rel.size() <= 5) continue;
+            const std::string target_path = "/bdat/" + rel.substr(0, rel.size() - 5) + ".bdat";
+            Node* target = find_path(root, target_path);
+            if (!target || target->is_dir) {
+                if (aoc_id == 0) {
+                    NXLOG_W("mods", "bdat: %s: no such file %s", ent.owner.c_str(), target_path.c_str());
+                }
+                continue;
+            }
+            std::vector<uint8_t> json_bytes, bdat_bytes;
+            if (!read_whole_host_file(long_path(jp.wstring()), json_bytes)) {
+                NXLOG_W("mods", "bdat: %s: cannot read patch %s", ent.owner.c_str(), rel.c_str());
+                continue;
+            }
+            if (!read_node_bytes(*target, L, bdat_bytes) || bdat_bytes.empty()) {
+                NXLOG_W("mods", "bdat: %s: cannot read %s", ent.owner.c_str(), target_path.c_str());
+                continue;
+            }
+            uint8_t* buf = static_cast<uint8_t*>(std::malloc(bdat_bytes.size()));
+            if (!buf) continue;
+            std::memcpy(buf, bdat_bytes.data(), bdat_bytes.size());
+            size_t sz = bdat_bytes.size();
+            BdatCtx ctx{ent.owner, target_path, &cell_owners, 0, 0};
+            const XBdatResult res = xbdat_apply(&buf, &sz, reinterpret_cast<const char*>(json_bytes.data()), json_bytes.size(),
+                                                log_cb, &ctx, cell_cb, &ctx);
+            total_overrides += ctx.overrides;
+            if (res.cells > 0 || res.rows > 0) {
+                target->is_blob = true;
+                target->src = append_blob(L, buf, sz);
+                target->size = sz;
+                NXLOG_I("mods", "bdat: %s: %s: %d cell(s) set, %d row(s) added",
+                        ent.owner.c_str(), target_path.c_str(), res.cells, res.rows);
+            }
+            std::free(buf);
+        }
+    }
+    if (total_overrides > 0) {
+        NXLOG_I("mods", "bdat: %d cell override(s) stacked across mods (highest priority wins)", total_overrides);
+    }
+}
+
+std::string patch_lib_nx_ini_text(const std::string& input, const std::vector<std::pair<std::string, std::string>>& edits) {
+    // Collapse edits so the last value for a key (case-insensitive) wins, preserving first-seen key spelling.
+    std::vector<std::pair<std::string, std::string>> unique;
+    std::map<std::string, size_t> by_low;
+    for (const auto& [k, v] : edits) {
+        const std::string low = ascii_lower(k);
+        auto it = by_low.find(low);
+        if (it == by_low.end()) {
+            by_low[low] = unique.size();
+            unique.emplace_back(k, v);
+        } else {
+            unique[it->second].second = v;
+        }
+    }
+    std::vector<bool> applied(unique.size(), false);
+    const std::string eol = input.find("\r\n") != std::string::npos ? "\r\n" : "\n";
+    std::string out;
+    out.reserve(input.size() + 256);
+
+    size_t pos = 0;
+    while (pos < input.size()) {
+        const size_t lf = input.find('\n', pos);
+        const size_t line_end = (lf == std::string::npos) ? input.size() : lf + 1;
+        std::string line = input.substr(pos, line_end - pos);
+        pos = line_end;
+
+        std::string line_eol;
+        if (line.size() >= 2 && line[line.size() - 2] == '\r' && line.back() == '\n') {
+            line_eol = "\r\n";
+            line.resize(line.size() - 2);
+        } else if (!line.empty() && line.back() == '\n') {
+            line_eol = "\n";
+            line.pop_back();
+        }
+
+        const std::string t = trim_ascii(line);
+        const size_t eq = line.find('=');
+        if (!t.empty() && t[0] != '#' && t[0] != ';' && eq != std::string::npos) {
+            const std::string key = ascii_lower(trim_ascii(line.substr(0, eq)));
+            auto it = by_low.find(key);
+            if (it != by_low.end()) {
+                applied[it->second] = true;
+                const std::string rhs = trim_ascii(line.substr(eq + 1));
+                const bool semi = !rhs.empty() && rhs.back() == ';';
+                const bool space_after = eq + 1 < line.size() && line[eq + 1] == ' ';
+                std::string rebuilt = line.substr(0, eq + 1);
+                if (space_after) rebuilt += ' ';
+                rebuilt += unique[it->second].second;
+                if (semi) rebuilt += ';';
+                out += rebuilt;
+                out += line_eol;
+                continue;
+            }
+        }
+        out += line;
+        out += line_eol;
+    }
+
+    for (size_t i = 0; i < unique.size(); ++i) {
+        if (applied[i]) continue;
+        if (!out.empty() && out.back() != '\n') out += eol;
+        out += unique[i].first;
+        out += '=';
+        out += unique[i].second;
+        out += eol;
+    }
+    return out;
+}
+
+void apply_xcde_gfx_overrides(Node& root, Layout& L) {
+    const std::string preset = ascii_lower(trim_ascii(config_get_str("xcde", "gfx_preset", "default")));
+    auto read_toggle = [](const char* key) -> std::string {
+        std::string v = ascii_lower(trim_ascii(config_get_str("xcde", key, "default")));
+        if (v == "1" || v == "true" || v == "yes") return "on";
+        if (v == "0" || v == "false" || v == "no") return "off";
+        if (v == "on" || v == "off") return v;
+        return "default";
+    };
+    const std::string bloom = read_toggle("gfx_bloom");
+    const std::string ao = read_toggle("gfx_ao");
+    const std::string ssr = read_toggle("gfx_ssr");
+    const std::string godrays = read_toggle("gfx_godrays");
+    const std::string shadow_clouds = read_toggle("gfx_shadow_clouds");
+    const std::string taa = read_toggle("gfx_taa");
+    const std::string motion_blur = read_toggle("gfx_motion_blur");
+    const std::string dof = read_toggle("gfx_dof");
+
+    std::vector<std::pair<std::string, std::string>> ini_edits;
+    if (preset == "enhanced") {
+        // Leaves Switch 2 dynamic resolution (red_Auto / red_AtMin*) untouched while sharpening lighting, AO, SSR, and TAA.
+        static const std::pair<const char*, const char*> kEnhanced[] = {
+            {"godray_scale", "1.35"},
+            {"blm_str1", "0.85"},
+            {"AA_Sharpness", "4.0"},
+            {"toonShadowAlpha", "0.26"},
+            {"iblDirectLightIntensity", "1.08"},
+            {"iblSkyIntensity", "1.65"},
+            {"tssaoRadius", "1.25"},
+            {"tssaoIntensityMul", "1.25"},
+            {"tssaoOutputAO", "0.50"},
+            {"tssaoPostBlurSharpness", "0.70"},
+            {"ssrIntensity", "1.2"},
+            {"ssrShinessFade", "0.9"},
+            {"shadowCloudStr", "0.95"},
+            {"shadowRaytraceDistance", "0.30"},
+            {"tmaaSharpness_0", "0.25"},
+            {"tmaaSharpness_1", "0.35"},
+            {"tmaaSharpness_2", "0.40"},
+            {"tmaaSharpness_3", "0.45"},
+            {"tmaaSharpness_4", "0.50"},
+            {"tmaaSharpness_5", "0.55"},
+            {"trans_red_sclX", "1.0"},
+            {"trans_red_sclY", "1.0"},
+        };
+        for (const auto& [k, v] : kEnhanced) ini_edits.emplace_back(k, v);
+    }
+    auto add_opt = [&](const std::string& val, const char* k1, const char* k2 = nullptr) {
+        if (val != "on" && val != "off") return;
+        ini_edits.emplace_back(k1, val);
+        if (k2) ini_edits.emplace_back(k2, val);
+    };
+    add_opt(bloom, "bloom");
+    add_opt(ao, "tssao");
+    add_opt(ssr, "ssr");
+    add_opt(godrays, "godray", "lightShaft");
+    add_opt(shadow_clouds, "shadowCloud");
+    add_opt(taa, "tmaa");
+    add_opt(motion_blur, "blur2");
+    add_opt(dof, "dof");
+
+    if (!ini_edits.empty()) {
+        Node* ini_node = find_path(root, "/monolib/shader/lib_nx.ini");
+        std::vector<uint8_t> raw;
+        if (ini_node && !ini_node->is_dir && read_node_bytes(*ini_node, L, raw)) {
+            const std::string orig(reinterpret_cast<const char*>(raw.data()), raw.size());
+            const std::string patched = patch_lib_nx_ini_text(orig, ini_edits);
+            if (patched != orig) {
+                ini_node->is_blob = true;
+                ini_node->src = append_blob(L, reinterpret_cast<const uint8_t*>(patched.data()), patched.size());
+                ini_node->size = patched.size();
+                NXLOG_I("xcde", "gfx: patched /monolib/shader/lib_nx.ini (preset=%s, %zu override(s))",
+                        preset.c_str(), ini_edits.size());
+            }
+        }
+    }
+
+    if (motion_blur == "on" || motion_blur == "off") {
+        Node* sc_node = find_path(root, "/config/scene.conf");
+        std::vector<uint8_t> raw;
+        if (sc_node && !sc_node->is_dir && read_node_bytes(*sc_node, L, raw)) {
+            std::string txt(reinterpret_cast<const char*>(raw.data()), raw.size());
+            const std::string want = motion_blur == "on" ? "true" : "false";
+            const std::string from_a = "<MotBlur enable=\"true\"";
+            const std::string from_b = "<MotBlur enable=\"false\"";
+            const std::string repl = "<MotBlur enable=\"" + want + "\"";
+            bool changed = false;
+            for (const std::string& pat : {from_a, from_b}) {
+                if (pat == repl) continue;
+                size_t at = txt.find(pat);
+                if (at != std::string::npos) {
+                    txt.replace(at, pat.size(), repl);
+                    changed = true;
+                }
+            }
+            if (changed) {
+                sc_node->is_blob = true;
+                sc_node->src = append_blob(L, reinterpret_cast<const uint8_t*>(txt.data()), txt.size());
+                sc_node->size = txt.size();
+                NXLOG_I("xcde", "gfx: patched /config/scene.conf (MotBlur=%s)", want.c_str());
+            }
+        }
+    }
+}
+
 // Lays out the host folder: entries sorted by full path in each table, file data in that order, 16-byte aligned.
 bool make_layout(const std::string& host_dir, uint64_t aoc_id, Layout& L, std::string* err) {
     std::string msg;
@@ -772,6 +1145,7 @@ bool make_layout(const std::string& host_dir, uint64_t aoc_id, Layout& L, std::s
         }
         ModsResult mr = apply_mods(root, abs, aoc_id);
         sort_tree(root);
+        apply_bdat_patches(root, L, mr.bdat_dirs, aoc_id);
         if (aoc_id == 0) {
             L.ard_recs = std::move(mr.recs);
             if (!mr.tails.empty() && mr.tail_size > 0) {
@@ -790,16 +1164,19 @@ bool make_layout(const std::string& host_dir, uint64_t aoc_id, Layout& L, std::s
                 }
                 if (!grew) NXLOG_W("mods", "mods: append.bin present (%zu slice(s)) but this romfs has no bf2.ard", mr.tails.size());
             }
-            if (mr.arh_layers.size() > 1 && !vanilla_arh.empty() && compose_arh_layers(vanilla_arh, vanilla_ard_size, mr.arh_layers, L.blob)) {
+            std::vector<uint8_t> composed;
+            if (mr.arh_layers.size() > 1 && !vanilla_arh.empty() && compose_arh_layers(vanilla_arh, vanilla_ard_size, mr.arh_layers, composed)) {
                 for (Node& k : root.kids) {
                     if (k.is_dir || k.name != "bf2.arh") continue;
                     k.is_blob = true;
-                    k.size = L.blob.size();
+                    k.src = append_blob(L, composed.data(), composed.size());
+                    k.size = composed.size();
                     break;
                 }
             }
         }
     }
+    apply_xcde_gfx_overrides(root, L);
 
     std::vector<Node*> dirs{&root}, files;
     flatten(root, dirs, files);
@@ -917,7 +1294,7 @@ bool make_layout(const std::string& host_dir, uint64_t aoc_id, Layout& L, std::s
         L.files.push_back({f->host, f->size, img, f->src, f->path});
         if (f->size > 0) {
             const Segment::Kind sk = f->is_blob ? Segment::Kind::kBlob : Segment::Kind::kFile;
-            L.segs.push_back({img, f->size, sk, f->is_blob ? 0 : f->src, idx});
+            L.segs.push_back({img, f->size, sk, f->src, idx});
         }
         L.by_path[f->path] = idx;
         cursor = img + f->size;

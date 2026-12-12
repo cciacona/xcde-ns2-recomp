@@ -37,6 +37,7 @@ pub struct ModMeta {
 pub struct ModCaps {
     pub romfs: bool,
     pub archive: bool,
+    pub bdat_patches: usize,
     pub code_patches: usize,
     pub unmatched_patches: usize,
     pub cheats_mem: usize,
@@ -431,6 +432,56 @@ fn dlc_romfs_dirs(root: &Path) -> Vec<(String, PathBuf)> {
     scan_parent(root.join("contents"), true);
     scan_parent(root.to_path_buf(), true);
     found.into_iter().collect()
+}
+
+fn mod_bdat_dirs(mod_dir: &Path) -> Vec<PathBuf> {
+    let mut dirs = Vec::new();
+    let plain = mod_dir.join("bdat");
+    if plain.is_dir() {
+        dirs.push(plain);
+    }
+    let mut scan_sub = |parent: PathBuf| {
+        if let Ok(rd) = fs::read_dir(&parent) {
+            for e in rd.flatten() {
+                if !e.path().is_dir() {
+                    continue;
+                }
+                let nm = e.file_name().to_string_lossy().to_string();
+                if is_title_id_dir(&nm) {
+                    let b = e.path().join("bdat");
+                    if b.is_dir() {
+                        dirs.push(b);
+                    }
+                }
+            }
+        }
+    };
+    scan_sub(mod_dir.join("dlc"));
+    scan_sub(mod_dir.join("atmosphere").join("contents"));
+    scan_sub(mod_dir.join("contents"));
+    scan_sub(mod_dir.to_path_buf());
+    dirs
+}
+
+fn count_bdat_json_files(dir: &Path) -> usize {
+    let mut stack = vec![dir.to_path_buf()];
+    let mut count = 0usize;
+    while let Some(d) = stack.pop() {
+        let Ok(rd) = fs::read_dir(&d) else { continue };
+        for e in rd.flatten() {
+            let name = e.file_name().to_string_lossy().to_string();
+            if name.starts_with('.') {
+                continue;
+            }
+            let p = e.path();
+            if p.is_dir() {
+                stack.push(p);
+            } else if p.is_file() && p.extension().and_then(|s| s.to_str()).is_some_and(|x| x.eq_ignore_ascii_case("json")) {
+                count += 1;
+            }
+        }
+    }
+    count
 }
 
 fn has_archive_content(root: &Path) -> bool {
@@ -936,6 +987,7 @@ pub fn compute_snapshot(game_dir: &Path, exefs: &ExefsTargetInfo, game_running: 
         let base_r = base_romfs_dir(&mod_dir);
         let mut active_layers: Vec<PathBuf> = Vec::new();
         let mut active_dlc_layers: Vec<(String, PathBuf)> = dlc_romfs_dirs(&mod_dir);
+        let mut bdat_dirs: Vec<PathBuf> = mod_bdat_dirs(&mod_dir);
         if let Some(br) = &base_r {
             active_layers.push(br.clone());
         }
@@ -947,8 +999,10 @@ pub fn compute_snapshot(game_dir: &Path, exefs: &ExefsTargetInfo, game_running: 
                 let candidate = mod_dir.join(&opt.path);
                 if candidate.is_dir() {
                     let opt_dlc = dlc_romfs_dirs(&candidate);
-                    let has_opt_dlc = !opt_dlc.is_empty() || candidate.join("dlc").is_dir();
+                    let opt_bdat = mod_bdat_dirs(&candidate);
+                    let has_opt_dlc = !opt_dlc.is_empty() || candidate.join("dlc").is_dir() || !opt_bdat.is_empty();
                     active_dlc_layers.extend(opt_dlc);
+                    bdat_dirs.extend(opt_bdat);
                     if candidate.join("romfs").is_dir() {
                         active_layers.push(candidate.join("romfs"));
                     } else if !has_opt_dlc {
@@ -959,6 +1013,7 @@ pub fn compute_snapshot(game_dir: &Path, exefs: &ExefsTargetInfo, game_running: 
         }
         let has_romfs = !active_layers.is_empty() || !active_dlc_layers.is_empty();
         let has_archive = active_layers.iter().any(|p| has_archive_content(p));
+        let bdat_patches: usize = bdat_dirs.iter().map(|d| count_bdat_json_files(d)).sum();
 
         let exefs_patches = scan_mod_exefs_patches(folder, &mod_dir);
         let main_bid = exefs.build_ids.get("main").map(|s| s.as_str());
@@ -1023,6 +1078,7 @@ pub fn compute_snapshot(game_dir: &Path, exefs: &ExefsTargetInfo, game_running: 
                 caps: ModCaps {
                     romfs: has_romfs,
                     archive: has_archive,
+                    bdat_patches,
                     code_patches: matched_count,
                     unmatched_patches: unmatched_count,
                     cheats_mem,
@@ -1427,6 +1483,25 @@ mod tests {
 
         let layers = fs::read_to_string(mods.join(LAYERS_FILE)).unwrap();
         assert!(layers.contains("DlcHigh\topt_no_blur\n"));
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn bdat_only_mod_is_discovered_with_patch_count() {
+        let root = temp_root("bdat");
+        let game = root.join("game");
+        let mods = game.join("mods");
+        let m = mods.join("BalanceTweaks");
+        fs::create_dir_all(m.join("bdat")).unwrap();
+        fs::create_dir_all(m.join("dlc").join("0100ff500e34b001").join("bdat")).unwrap();
+        fs::write(m.join("bdat").join("bdat_common.json"), b"{}").unwrap();
+        fs::write(m.join("dlc").join("0100ff500e34b001").join("bdat").join("bdat_evt.json"), b"{}").unwrap();
+
+        let snap = compute_snapshot(&game, &ExefsTargetInfo::default(), false);
+        assert_eq!(snap.mods.len(), 1);
+        assert!(!snap.mods[0].caps.romfs);
+        assert_eq!(snap.mods[0].caps.bdat_patches, 2);
 
         let _ = fs::remove_dir_all(&root);
     }

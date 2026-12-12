@@ -1034,6 +1034,22 @@ void tab_display(const LiveStatus& live, Page& p, float bottom_h) {
             mark(p);
         }
     }
+    {
+        static const int kBgFpsValues[] = {0, -1, 5, 10, 15, 30};
+        static const char* const kBgFpsZh[] = {"关闭 (保持全速)", "暂停游戏", "5 fps", "10 fps", "15 fps", "30 fps"};
+        static const char* const kBgFpsEn[] = {"Off (full speed)", "Paused", "5 fps", "10 fps", "15 fps", "30 fps"};
+        constexpr int kBgFpsCount = static_cast<int>(sizeof kBgFpsValues / sizeof kBgFpsValues[0]);
+        int bidx = 0;
+        for (int i = 0; i < kBgFpsCount; ++i)
+            if (kBgFpsValues[i] == d.unfocused_fps) bidx = i;
+        if (card_choice("bg_fps", "后台帧率 / 失焦暂停", "Background FPS",
+                        "窗口失去焦点时限制后台帧率，或完全暂停模拟与渲染并静音。切换回窗口时立即恢复。",
+                        "Caps frame rate or pauses simulation, rendering, and audio while the window is unfocused. Resumes immediately on focus.",
+                        &bidx, kBgFpsZh, kBgFpsEn, kBgFpsCount, false, true)) {
+            d.unfocused_fps = kBgFpsValues[bidx];
+            mark(p);
+        }
+    }
 
     card_group("低延迟", "Low Latency");
     int lmode = static_cast<int>(l.mode);
@@ -1298,6 +1314,63 @@ void tab_graphics_nvnhle(Page& p) {
                     "Mailbox: no tearing and low latency (recommended). FIFO: classic VSync. Immediate: off, lowest latency, tears.",
                     &vsync, kVsyncZh, kVsyncEn, 3, true)) {
         nvnhle_save("vsync", kVsyncKeys[vsync]);
+    }
+    if (g_fps_section == "xcde") {
+        card_group("XC:DE 游戏特效", "XC:DE Shader & Post-Processing");
+        auto xcde_index = [](const char* key, const char* const* vals, int n) -> int {
+            std::string v = config_get_str("xcde", key, "default");
+            for (char& c : v) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+            for (int i = 0; i < n; ++i)
+                if (v == vals[i]) return i;
+            return 0;
+        };
+        auto xcde_save = [](const char* key, const char* val) {
+            std::string err;
+            if (!config_write("xcde", key, val, &err))
+                NXLOG_W("play", "cannot save [xcde] %s to nxrt.ini: %s", key, err.c_str());
+            else
+                NXLOG_I("play", "[xcde] %s -> %s saved to nxrt.ini", key, val);
+        };
+        static const char* const kPresetKeys[] = {"default", "enhanced"};
+        static const char* const kPresetZh[] = {"游戏默认", "增强画质 (Enhanced)"};
+        static const char* const kPresetEn[] = {"Game default", "Enhanced"};
+        static int gfx_preset = xcde_index("gfx_preset", kPresetKeys, 2);
+        if (card_choice("xcde_gfx_preset", "画质预设", "Graphics preset",
+                        "增强画质会在不改动动态分辨率的前提下，内存覆写 lib_nx.ini 提升光影、AO、反射、云影与 TAA 清晰度。修改后需重启。",
+                        "Enhanced patches lib_nx.ini in memory for sharper lighting, AO, SSR, cloud shadows, and TAA while keeping dynamic resolution intact. Restart to apply.",
+                        &gfx_preset, kPresetZh, kPresetEn, 2, true)) {
+            xcde_save("gfx_preset", kPresetKeys[gfx_preset]);
+        }
+        static const char* const kTriKeys[] = {"default", "on", "off"};
+        static const char* const kTriZh[] = {"游戏默认", "开启", "关闭"};
+        static const char* const kTriEn[] = {"Game default", "On", "Off"};
+        struct XcdeOpt { const char* id; const char* key; const char* lzh; const char* len; const char* dzh; const char* den; };
+        static const XcdeOpt kXcdeOpts[] = {
+            {"xcde_bloom", "gfx_bloom", "泛光 (Bloom)", "Bloom", "覆盖 lib_nx.ini 的 bloom 开关。修改后需重启。", "Overrides lib_nx.ini bloom. Applies on next start."},
+            {"xcde_ao", "gfx_ao", "环境光遮蔽 (TSSAO)", "Ambient occlusion", "覆盖 lib_nx.ini 的 tssao 开关。修改后需重启。", "Overrides lib_nx.ini tssao. Applies on next start."},
+            {"xcde_ssr", "gfx_ssr", "屏幕空间反射 (SSR)", "Screen-space reflections", "覆盖 lib_nx.ini 的 ssr 开关。修改后需重启。", "Overrides lib_nx.ini ssr. Applies on next start."},
+            {"xcde_godrays", "gfx_godrays", "体积光 / 圣光", "Godrays / light shafts", "覆盖 godray 与 lightShaft 开关。修改后需重启。", "Overrides godray and lightShaft. Applies on next start."},
+            {"xcde_clouds", "gfx_shadow_clouds", "云层投影", "Cloud shadows", "覆盖 shadowCloud 开关。修改后需重启。", "Overrides shadowCloud. Applies on next start."},
+            {"xcde_taa", "gfx_taa", "游戏内建 TAA (TMAA)", "Game TAA", "覆盖游戏自研 TMAA 时域抗锯齿开关。修改后需重启。", "Overrides the game's internal TMAA toggle. Applies on next start."},
+            {"xcde_mblur", "gfx_motion_blur", "动态模糊", "Motion blur", "同时覆盖 lib_nx.ini (blur2) 与 scene.conf (MotBlur)。修改后需重启。", "Overrides both lib_nx.ini (blur2) and scene.conf (MotBlur). Applies on next start."},
+            {"xcde_dof", "gfx_dof", "景深 (DoF)", "Depth of field", "覆盖 lib_nx.ini 的 dof 开关。修改后需重启。", "Overrides lib_nx.ini dof. Applies on next start."},
+        };
+        static int gfx_vals[8] = {
+            xcde_index("gfx_bloom", kTriKeys, 3),
+            xcde_index("gfx_ao", kTriKeys, 3),
+            xcde_index("gfx_ssr", kTriKeys, 3),
+            xcde_index("gfx_godrays", kTriKeys, 3),
+            xcde_index("gfx_shadow_clouds", kTriKeys, 3),
+            xcde_index("gfx_taa", kTriKeys, 3),
+            xcde_index("gfx_motion_blur", kTriKeys, 3),
+            xcde_index("gfx_dof", kTriKeys, 3),
+        };
+        for (int i = 0; i < 8; ++i) {
+            const XcdeOpt& o = kXcdeOpts[i];
+            if (card_choice(o.id, o.lzh, o.len, o.dzh, o.den, &gfx_vals[i], kTriZh, kTriEn, 3, true)) {
+                xcde_save(o.key, kTriKeys[gfx_vals[i]]);
+            }
+        }
     }
     draw_colour_grading_group(p);
     draw_hdr_group(p, true);

@@ -151,6 +151,7 @@ export async function render(el, ctx) {
 
     const badges = [];
     if (m.caps.romfs) badges.push(chipHtml('ok', t('mods.capRomfs')));
+    if (m.caps.bdat_patches > 0) badges.push(chipHtml('ok', t('mods.capBdatPatches', { count: m.caps.bdat_patches })));
     if (m.caps.archive) badges.push(chipHtml('', t('mods.capArchive')));
     if (m.caps.code_patches > 0) badges.push(chipHtml('', t('mods.capCodePatches', { count: m.caps.code_patches })));
     if (m.caps.unmatched_patches > 0) badges.push(chipHtml('danger', t('mods.capUnmatched', { count: m.caps.unmatched_patches })));

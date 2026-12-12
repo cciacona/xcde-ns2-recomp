@@ -74,6 +74,7 @@ The tools under `third_party/fefw-recomp/tools/` keep their licence copies next 
 | zstd | idem | BSD-3-Clause |
 | astc-encoder / bc7enc_rdo | texture transcoder step | Apache-2.0 / MIT |
 | Ryujinx packages | `third_party/fefw-recomp/tools/shaders/scripts/setup_ryujinx.ps1` | MIT |
+| `bdat_patch.h` (from [Ivanprestef2/Monado-Reborn](https://github.com/Ivanprestef2/Monado-Reborn)) | `third_party/fefw-recomp/runtime/src/services/bdat_patch.h` | MIT |
 
 ## External tools the build expects on the machine
 

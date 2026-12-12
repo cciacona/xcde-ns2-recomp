@@ -255,7 +255,8 @@
 `fps`	`corner`	`top_left`	none (controls.ini only)	`src/gfx/overlay.cpp`	`top_left`, `top_right`, `bottom_left` or `bottom_right`.
 `fps`	`detail`	`1`	none (controls.ini only)	`src/gfx/overlay.cpp`	`0` shows the frame rate only, `1` adds the frame time, and `2` also shows the 1% low (the frame rate of the slowest 1% of frames in the last 5 seconds) and the worst frame time in the last half second. The numbers refresh four times a second.
 `fps`	`in_screenshots`	`0`	none (controls.ini only)	`src/gfx/overlay.cpp`	`0`: a frame being captured (the test tooling's `@shot`, `[nvn] shot_frames`, or the boot screenshots) is drawn without the counter. `1`: the counter appears in the picture. The self-test step `set:fps_in_shots=1` switches it.
-`audio`	`mute_unfocused`	`0`	none (controls.ini only)	`src/gfx/play/play.cpp`, `src/services/audio_sink.cpp`	`1` silences the game while its window has no focus (the master volume is kept). Live.
+`audio`	`mute_unfocused`	`0`	none (controls.ini only)	`src/gfx/play/play.cpp`, `src/gfx/nvn/nvn_n2den.cpp`	`1` silences the game while its window has no focus (the master volume is kept). Live.
+`display`	`unfocused_fps`	`0`	none (controls.ini only)	`src/gfx/play/play.cpp`, `src/gfx/nvn/nvn_n2den.cpp`	`0` runs at full speed when unfocused; `paused` (`-1`) suspends simulation, rendering, and audio while unfocused; `1`..`120` caps background FPS. Live.
 `display`	`monitor`	`auto`	none (controls.ini only)	`src/gfx/play/play.cpp`, `src/gfx/platform.cpp`	The display the window lives on: `auto` (where the window opens) or the display's number, 1 for the first in the system's order. Moves the window at once; a fullscreen window goes along.
 `display`	`shader_prewarm`	`1`	none (controls.ini only)	`src/gfx/play/play.cpp`	The F1 menu's "Prepare shaders ahead": becomes `[nvn] prewarm` at the start unless that key is set in the ini or the environment.
 `display`	`astc_quality`	`high`	none (controls.ini only)	`src/gfx/play/play.cpp`	The F1 menu's "Texture compression quality" (Graphics page, applies on restart): becomes `[gfx] astc_quality` at the start unless that key is set in the ini or the environment. `fast`, `high` or `uncompressed`.
@@ -369,3 +370,12 @@
 `nvnhle`	`fast_mapping_query`	`true`	`NXRT_NVNHLE_FAST_MAPPING_QUERY`	`src/gfx/nvn/nvn_n2den.cpp`	Use the fast host memory mapping query; turn it off for the VirtualQuery fallback.
 `xcde`	`fps`	`60`	`NXRT_XCDE_FPS`	`xc2/src/xc2_boot.cpp`	XC:DE gameplay frame-rate target. 60 keeps the normal limit; choose a higher target in F1 Graphics or set 0 to unlock.
 `xcde`	`cutscene_fps`	`60`	`NXRT_XCDE_CUTSCENE_FPS`	`xc2/src/xc2_boot.cpp`	Movie frame-rate target when running gameplay above 60 or unlocked. Set 0 to disable the movie override.
+`xcde`	`gfx_preset`	`default`	`NXRT_XCDE_GFX_PRESET`	`src/services/fs_romfs.cpp`	XC:DE shader/post-processing preset patched into `/monolib/shader/lib_nx.ini` in memory at RomFS build (`default` or `enhanced`; leaves dynamic resolution untouched). Applies at the next start.
+`xcde`	`gfx_bloom`	`default`	`NXRT_XCDE_GFX_BLOOM`	`src/services/fs_romfs.cpp`	Overrides `bloom` in `lib_nx.ini` (`default`, `on`, `off`). Applies at the next start.
+`xcde`	`gfx_ao`	`default`	`NXRT_XCDE_GFX_AO`	`src/services/fs_romfs.cpp`	Overrides `tssao` in `lib_nx.ini` (`default`, `on`, `off`). Applies at the next start.
+`xcde`	`gfx_ssr`	`default`	`NXRT_XCDE_GFX_SSR`	`src/services/fs_romfs.cpp`	Overrides `ssr` in `lib_nx.ini` (`default`, `on`, `off`). Applies at the next start.
+`xcde`	`gfx_godrays`	`default`	`NXRT_XCDE_GFX_GODRAYS`	`src/services/fs_romfs.cpp`	Overrides `godray` and `lightShaft` in `lib_nx.ini` (`default`, `on`, `off`). Applies at the next start.
+`xcde`	`gfx_shadow_clouds`	`default`	`NXRT_XCDE_GFX_SHADOW_CLOUDS`	`src/services/fs_romfs.cpp`	Overrides `shadowCloud` in `lib_nx.ini` (`default`, `on`, `off`). Applies at the next start.
+`xcde`	`gfx_taa`	`default`	`NXRT_XCDE_GFX_TAA`	`src/services/fs_romfs.cpp`	Overrides `tmaa` in `lib_nx.ini` (`default`, `on`, `off`). Applies at the next start.
+`xcde`	`gfx_motion_blur`	`default`	`NXRT_XCDE_GFX_MOTION_BLUR`	`src/services/fs_romfs.cpp`	Overrides `blur2` in `lib_nx.ini` and `MotBlur` in `/config/scene.conf` (`default`, `on`, `off`). Applies at the next start.
+`xcde`	`gfx_dof`	`default`	`NXRT_XCDE_GFX_DOF`	`src/services/fs_romfs.cpp`	Overrides `dof` in `lib_nx.ini` (`default`, `on`, `off`). Applies at the next start.

@@ -345,68 +345,76 @@ fn copy_streamline(dir: &Path) {
     }
 }
 
-pub fn start(app: &AppHandle, p: &crate::setup::Paths, launcher_dir: &Path, minimize: bool, runner_setting: &str) -> Result<(), String> {
-    if app.state::<PlayState>().0.lock().unwrap().state == "running" {
-        return Err("The game is already running.".into());
-    }
+fn build_command(p: &crate::setup::Paths, launcher_dir: &Path, runner_setting: &str) -> Result<(Command, Vec<String>), String> {
     let exe = p.exe();
     if !exe.is_file() {
         return Err(format!("xcde.exe was not found at {}. Run Set up first.", crate::dump::fwd(&exe)));
     }
     let package = p.package.is_some();
-    let repo = p.repo.clone();
-    let runner = runner(runner_setting)?;
-    let app2 = app.clone();
-    // A package starts the game itself: the switches come from <install>\launch.env (written by the setup engine), every
-    // path from the install folder, and nothing is looked up outside it - walking up from the exe for a script is what
-    // made Play fail in a package. A checkout keeps its developer script, reached through the checkout the launcher
-    // already knows instead of by searching the ancestors of the exe.
-    let dir = p.game_dir.clone();
+    let dir = &p.game_dir;
     if package {
-        refresh_runtime_dll(&dir, launcher_dir);
+        refresh_runtime_dll(dir, launcher_dir);
     }
-    let script = (!package).then(|| repo.join("tools").join("run").join("play-xcde.cmd"));
-    let launcher_dir = launcher_dir.to_path_buf();
+    let runner_cmd = runner(runner_setting)?;
+    let n = runner_cmd.iter().take_while(|w| w.split_once('=').is_some_and(|(k, _)| !k.is_empty() && !k.contains('/'))).count();
+    let (assign, _words) = runner_cmd.split_at(n);
+    let script = (!package).then(|| p.repo.join("tools").join("run").join("play-xcde.cmd"));
+    let mut cmd = match &script {
+        Some(script) => {
+            let mut c = Command::new("cmd.exe");
+            c.args(["/d", "/c"]).arg(script);
+            c
+        }
+        None => package_command(dir, &exe),
+    };
+    crate::setup::host_env(&mut cmd);
+    cmd.envs(assign.iter().filter_map(|w| w.split_once('=')));
+    // Steam's Proton (and umu-run) run in a container that does not see a dump outside the home folder, /mnt and /media (#142)
+    if !cfg!(windows) && std::env::var_os("STEAM_COMPAT_MOUNTS").is_none() && !assign.iter().any(|w| w.starts_with("STEAM_COMPAT_MOUNTS=")) {
+        let home = std::env::var_os("HOME").map(PathBuf::from);
+        if let Some(m) = container_mounts(&ini_dirs(dir), home.as_deref()) {
+            cmd.env("STEAM_COMPAT_MOUNTS", m);
+        }
+    }
+    // umu-run wants a game id (it picks protonfixes for known games from it); "0" is the generic one its README uses
+    if is_umu(&runner_cmd) && std::env::var_os("GAMEID").is_none() && !assign.iter().any(|w| w.starts_with("GAMEID=")) {
+        cmd.env("GAMEID", "0");
+    }
+    // xcde.exe reads fefw.ini from its working directory: every path comes from there
+    cmd.current_dir(dir);
+    // the upscaler DLLs ship next to the launcher (upscalers/fsr, upscalers/streamline), which need not be the run folder
+    // (on Linux as xcde.exe sees it under Wine: Z:/...)
+    if cfg!(windows) {
+        cmd.env("NXRT_LAUNCHER_DIR", launcher_dir);
+    } else {
+        cmd.env("NXRT_LAUNCHER_DIR", crate::dump::game_path(launcher_dir));
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW: no stray console
+    }
+    Ok((cmd, runner_cmd))
+}
+
+pub fn spawn_direct(p: &crate::setup::Paths, launcher_dir: &Path, runner_setting: &str) -> Result<u32, String> {
+    let (mut cmd, runner_cmd) = build_command(p, launcher_dir, runner_setting)?;
+    let child = cmd.spawn().map_err(|e| {
+        let what = if runner_cmd.is_empty() { String::new() } else { format!(" ({})", runner_cmd.join(" ")) };
+        format!("Could not start xcde.exe: {e}{what}")
+    })?;
+    Ok(child.id())
+}
+
+pub fn start(app: &AppHandle, p: &crate::setup::Paths, launcher_dir: &Path, minimize: bool, runner_setting: &str) -> Result<(), String> {
+    if app.state::<PlayState>().0.lock().unwrap().state == "running" {
+        return Err("The game is already running.".into());
+    }
+    let (mut cmd, runner) = build_command(p, launcher_dir, runner_setting)?;
+    let app2 = app.clone();
+    let dir = p.game_dir.clone();
     set_status(app, Status { state: "running".into(), message: "Starting xcde.exe...".into(), ..Default::default() });
     std::thread::spawn(move || {
-        // leading NAME=value words are environment variables, as in a shell (there is none in between here)
-        let n = runner.iter().take_while(|w| w.split_once('=').is_some_and(|(k, _)| !k.is_empty() && !k.contains('/'))).count();
-        let (assign, _words) = runner.split_at(n);
-        let mut cmd = match &script {
-            Some(script) => {
-                let mut c = Command::new("cmd.exe");
-                c.args(["/d", "/c"]).arg(script);
-                c
-            }
-            None => package_command(&dir, &exe),
-        };
-        crate::setup::host_env(&mut cmd);
-        cmd.envs(assign.iter().filter_map(|w| w.split_once('=')));
-        // Steam's Proton (and umu-run) run in a container that does not see a dump outside the home folder, /mnt and /media (#142)
-        if !cfg!(windows) && std::env::var_os("STEAM_COMPAT_MOUNTS").is_none() && !assign.iter().any(|w| w.starts_with("STEAM_COMPAT_MOUNTS=")) {
-            let home = std::env::var_os("HOME").map(PathBuf::from);
-            if let Some(m) = container_mounts(&ini_dirs(&dir), home.as_deref()) {
-                cmd.env("STEAM_COMPAT_MOUNTS", m);
-            }
-        }
-        // umu-run wants a game id (it picks protonfixes for known games from it); "0" is the generic one its README uses
-        if is_umu(&runner) && std::env::var_os("GAMEID").is_none() && !assign.iter().any(|w| w.starts_with("GAMEID=")) {
-            cmd.env("GAMEID", "0");
-        }
-        // xcde.exe reads fefw.ini from its working directory: every path comes from there
-        cmd.current_dir(&dir);
-        // the upscaler DLLs ship next to the launcher (upscalers/fsr, upscalers/streamline), which need not be the run folder
-        // (on Linux as xcde.exe sees it under Wine: Z:/...)
-        if cfg!(windows) {
-            cmd.env("NXRT_LAUNCHER_DIR", &launcher_dir);
-        } else {
-            cmd.env("NXRT_LAUNCHER_DIR", crate::dump::game_path(&launcher_dir));
-        }
-        #[cfg(windows)]
-        {
-            use std::os::windows::process::CommandExt;
-            cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW: no stray console
-        }
         let started = SystemTime::now();
         let mut child = match cmd.spawn() {
             Ok(c) => c,

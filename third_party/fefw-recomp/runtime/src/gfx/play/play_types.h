@@ -173,6 +173,8 @@ struct DisplaySettings {
     // [display] fps_limit (older name fps_cap): 0 = unlimited (with vsync on: mailbox presents), -1 = auto (the display's refresh rate),
     // else the cap; with vsync on, a cap only applies when it is below the refresh rate
     int fps_cap = -1;
+    // [display] unfocused_fps: 0 = full speed (off), -1 = paused while unfocused, 1..120 = background FPS cap.
+    int unfocused_fps = 0;
     int width = 0, height = 0;        // windowed client size: 0 = follow display (capped at 1440p), otherwise explicit
     bool keep_aspect = true;       // letterbox instead of stretching
     // ---- S10 display options (play_display.h). The first four only apply at the next start: the game builds its render targets once.

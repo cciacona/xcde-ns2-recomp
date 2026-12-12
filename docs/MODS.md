@@ -225,3 +225,12 @@ committed.
 | M2 | files inside `bf2.ard`: a mod file becomes a pre-built record (`tools/mods/ard_pack.py`), served at read time; oversized/uncompressed entries go to M2b multi-mod `append.bin` + composed `bf2.arh` | **built** |
 | M3 | `.pchtxt` / `.ips` applied onto an ExeFS copy at Set up (`tools/mods/exefs_patch.py`) | **built** |
 | M4 | Launcher **Mods** UI, `mod.json` declarative option sub-layers (`.mod_layers.tsv`), M3 rebuild hold-off (`[mods] pending_rebuild`), conflict detection, and Atmosphère `cheats/<build_id>.txt` dual-path engine (C++ DMNT VM `cheats.cpp` + M3 `.text` integration) | **built** |
+
+## Stackable BDAT JSON delta patches
+
+Instead of replacing an entire `.bdat` table file (which causes mods to overwrite each other), a mod can ship JSON delta files:
+
+- Base RomFS: `mods/<mod>/bdat/<file>.json` (maps to `/bdat/<file>.bdat`)
+- Add-on RomFS: `mods/<mod>/dlc/<addon-id>/bdat/<file>.json` (or `atmosphere/contents/<addon-id>/bdat/<file>.json`, `contents/<addon-id>/bdat/<file>.json`, or `<addon-id>/bdat/<file>.json`)
+
+Each JSON file maps `<table_name>` -> `<row_id>` -> `<column_name>: value` (with `"_from": <row_id>` to append a new row copied from an existing row). Patches are applied at boot in load order (lowest priority to highest, last writer wins per cell), and the launcher displays a `BDAT patches: N` badge on matching mods.

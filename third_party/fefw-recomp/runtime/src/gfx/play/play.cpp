@@ -312,6 +312,9 @@ struct G {
     std::atomic<bool> thread_mismatch{false};
     // presented frame clock for callers when Update hook does not run (e.g. NVN-HLE)
     std::atomic<uint64_t> boundary_frames{0}, boundary_ns{0};
+    // live unfocused pacing/mute settings for NVN-HLE & runtime hooks
+    std::atomic<int> bg_fps{0};
+    std::atomic<bool> bg_mute{false};
 };
 
 SelfTestHost* selftest_host();      // defined after the settings page host
@@ -465,11 +468,13 @@ void apply_game3d_settings(const Game3dSettings& old_g, const Game3dSettings& g3
 
 void apply_unfocused_mute() {
     G& st = g();
-    audio::set_muted(st.window && st.settings.audio.mute_unfocused && !platform::focused());
+    audio::set_muted(st.window && !platform::focused() && (st.settings.audio.mute_unfocused || st.settings.display.unfocused_fps < 0));
 }
 
 void apply_frame_cap(const Settings& s) {
     G& st = g();
+    st.bg_fps.store(s.display.unfocused_fps, std::memory_order_relaxed);
+    st.bg_mute.store(s.audio.mute_unfocused, std::memory_order_relaxed);
     double cap = s.display.fps_cap;
     if (cap < 0) {
         // fps_limit = auto: the display's refresh rate (no limit while it is unknown, e.g. headless runs)
@@ -485,6 +490,10 @@ void apply_frame_cap(const Settings& s) {
         const float hz = st.window ? platform::display_refresh_hz() : 0.f;
         static const bool vsync_cap = config_get_bool("latency", "vsync_cap", true);
         if (cap <= 0 || (hz > 0 && cap >= hz)) cap = (vsync_cap && hz > 0) ? static_cast<double>(hz) * 0.9995 : 0;
+    }
+    if (st.window && !platform::focused() && !tt::enabled() && s.display.unfocused_fps > 0) {
+        const double bg = static_cast<double>(s.display.unfocused_fps);
+        cap = cap <= 0 ? bg : std::min(cap, bg);
     }
     st.limiter.set_target_fps(cap);
     extras::lowlat_note_cap(cap);     // Reflex / Anti-Lag pace to the same cap (remembered for a renderer that is created later)
@@ -812,14 +821,16 @@ void handle_event(const input::Event& e, uint64_t now) {
             }
             break;
         case EventType::WindowFocusLost:
-            audio::set_muted(st.window && st.settings.audio.mute_unfocused);
+            apply_unfocused_mute();
+            apply_frame_cap(st.settings);
             st.engine->release_all(now);
             st.mouse1 = false;
             st.jc2_buttons = 0;
             mm::pointer().on_focus_lost();
             break;
         case EventType::WindowFocusGained:
-            audio::set_muted(false);
+            apply_unfocused_mute();
+            apply_frame_cap(st.settings);
             st.limiter.reset_schedule();
             break;
         case EventType::WindowRestored:
@@ -1010,6 +1021,20 @@ int update_hook(::Ctx*, uint64_t, void*) {
     apply_pending_settings(now);
 
     apply_unfocused_mute();
+
+    if (st.window && !platform::focused() && !tt::enabled() && st.settings.display.unfocused_fps < 0) {
+        audio::set_muted(true);
+        while (st.window && !platform::focused() && !tt::enabled() && st.settings.display.unfocused_fps < 0 &&
+               !platform::quit_requested()) {
+            diag_progress();
+            if (on_pump_thread) platform::pump_events();
+            apply_pending_settings(now_ns());
+            std::this_thread::sleep_for(std::chrono::milliseconds(15));
+        }
+        st.limiter.reset_schedule();
+        apply_unfocused_mute();
+        apply_frame_cap(st.settings);
+    }
 
     // events
     input::Event buf[128];
@@ -1764,6 +1789,9 @@ FrameClock frame_clock() {
     c.ns = st.boundary_ns.load(std::memory_order_relaxed);
     return c;
 }
+
+int unfocused_fps() { return g().bg_fps.load(std::memory_order_relaxed); }
+bool mute_unfocused() { return g().bg_mute.load(std::memory_order_relaxed); }
 
 Stats stats() {
     G& st = g();

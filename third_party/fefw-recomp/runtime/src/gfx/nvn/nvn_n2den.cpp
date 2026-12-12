@@ -31,6 +31,7 @@
 #include "extras/foreign_post.h"
 #include "extras/win_display.h"
 #include "nxrt/abi.h"
+#include "nxrt/audio_sink.h"
 #include "nxrt/config.h"
 #include "nxrt/diag.h"
 #include "nxrt/dispatch.h"
@@ -40,6 +41,7 @@
 #include "nxrt/memory.h"
 #include "nxrt/nvn.h"
 #include "nxrt/overlay.h"
+#include "nxrt/platform.h"
 #include "nxrt/play.h"
 #include "nxrt/svc.h"
 #include "nxrt/tt.h"
@@ -248,6 +250,62 @@ void ApplyConfiguredSettings(void* native_window) {
 // Frames NVN-HLE has presented (the overlay is drawn into each one): the first-start splash watches their rate. The runtime's
 // own frame tick (diag_frame_tick) does not advance on the NVN-HLE path.
 std::atomic<uint64_t> g_presented{0};
+
+void on_guest_frame_n2den() {
+    debug::on_guest_frame();
+    if (nxrt::tt::enabled() || nxrt::tt::deterministic() || g_presented.load(std::memory_order_relaxed) == 0) return;
+    HWND own = static_cast<HWND>(nxrt::platform::native_hwnd());
+    if (!own) return;
+    auto is_unfocused = [&]() -> bool {
+        return ::GetForegroundWindow() != own || ::IsIconic(own);
+    };
+    static uint64_t s_last_bg_ns = 0;
+    static bool s_was_muted = false;
+    auto sync_mute = [&](bool unfocused, int bg) {
+        const bool want_mute = unfocused && (nxrt::play::mute_unfocused() || bg < 0);
+        if (want_mute != s_was_muted) {
+            s_was_muted = want_mute;
+            nxrt::audio::set_muted(want_mute);
+        }
+    };
+    const int bg = nxrt::play::unfocused_fps();
+    const bool unfocused = is_unfocused();
+    sync_mute(unfocused, bg);
+    if (!unfocused || bg == 0) {
+        s_last_bg_ns = 0;
+        return;
+    }
+    if (bg < 0) {
+        while (g_active.load(std::memory_order_acquire) && !nxrt::platform::quit_requested() &&
+               !nxrt::tt::enabled() && is_unfocused() && nxrt::play::unfocused_fps() < 0) {
+            nxrt::diag_progress();
+            ::Sleep(15);
+        }
+        nxrt::diag_progress();
+        s_last_bg_ns = 0;
+        sync_mute(is_unfocused(), nxrt::play::unfocused_fps());
+        return;
+    }
+    const auto now_ns = []() -> uint64_t {
+        return static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(
+            std::chrono::steady_clock::now().time_since_epoch()).count());
+    };
+    const uint64_t period = 1'000'000'000ull / static_cast<uint64_t>(std::clamp(bg, 1, 120));
+    const uint64_t now = now_ns();
+    if (s_last_bg_ns != 0 && now < s_last_bg_ns + period) {
+        const uint64_t deadline = s_last_bg_ns + period;
+        while (g_active.load(std::memory_order_acquire) && !nxrt::platform::quit_requested() &&
+               !nxrt::tt::enabled() && is_unfocused() && nxrt::play::unfocused_fps() == bg) {
+            const uint64_t t = now_ns();
+            if (t >= deadline) break;
+            nxrt::diag_progress();
+            const DWORD ms = static_cast<DWORD>(std::min<uint64_t>(15, std::max<uint64_t>(1, (deadline - t) / 1'000'000ull)));
+            ::Sleep(ms);
+        }
+    }
+    s_last_bg_ns = now_ns();
+    sync_mute(is_unfocused(), nxrt::play::unfocused_fps());
+}
 
 // The play overlay over n2den's frames (n2den's replay thread).
 void OverlayRecord(void* user, const N2denNvnhle::OverlayDevice& d, const N2denNvnhle::OverlayFrame& f) {
@@ -628,7 +686,7 @@ bool start(const StartDesc& desc, std::string* error) {
     info.host.sleep_guest_ns = SleepNs;
     info.host.map_view = MapView;
     info.host.unmap_view = UnmapView;
-    info.host.on_guest_frame = [](void*) { debug::on_guest_frame(); };
+    info.host.on_guest_frame = [](void*) { on_guest_frame_n2den(); };
     if (nxrt::config_get_bool("nvnhle", "fast_mapping_query", true)) {   // NXRT_NVNHLE_FAST_MAPPING_QUERY=0: VirtualQuery as before
         info.host.query_mapped = QueryMapped;
         info.host.mapping_generation = MappingGeneration;

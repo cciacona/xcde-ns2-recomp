@@ -1,0 +1,58 @@
+{
+  "$schema": "https://recomplauncher.com/schema/recomplauncher.json",
+  "format": 1,
+  "name": "XC:DE NS2 Recomp",
+  "repo": "cciacona/xcde-ns2-recomp",
+  "inputs": [
+    {
+      "id": "game",
+      "label": "Your own copy of Xenoblade Chronicles: Definitive Edition Nintendo Switch 2 Edition 2.0.0 (folder holding exefs/ and romfs/, or uncompressed .nup).",
+      "formats": [{ "type": "folder" }, { "type": "file", "extensions": ["nup"] }],
+      "check": {
+        "file": "exefs/main",
+        "build_id": "BB7B2F62784F5FAA1282AA5F5C61EF168763DCD7"
+      }
+    }
+  ],
+  "start": {
+    "program": ["xcde-launcher.exe"],
+    "args": []
+  },
+  "system": {
+    "windows": { "version": "10", "graphics": { "vulkan": "1.2" } }
+  },
+  "config": [
+    {
+      "id": "main",
+      "format": "ini",
+      "file": [{ "path": "{install}/nxrt.ini" }],
+      "new": {
+        "am.resolution": "1920x1080",
+        "am.operation_mode": "docked",
+        "nvnhle.upscaler": "console",
+        "nvnhle.resolution_scale": "1x",
+        "nvnhle.dlss_model": "K",
+        "nvnhle.window_filter": "bilinear",
+        "nvnhle.vsync": "mailbox",
+        "xcde.fps": "60",
+        "xcde.gfx_preset": "default"
+      }
+    },
+    {
+      "id": "controls",
+      "format": "ini",
+      "file": [{ "path": "{install}/controls.ini" }],
+      "new": {
+        "display.unfocused_fps": "0",
+        "hdr.mode": "off",
+        "audio.mute_unfocused": "0"
+      }
+    }
+  ],
+  "folders": {
+    "saves": [{ "path": "{install}/save" }],
+    "mods": [{ "path": "{install}/mods" }],
+    "logs": [{ "path": "{install}/nxrt.log" }]
+  },
+  "saves": ["{install}/save", "{install}/nxrt.ini", "{install}/controls.ini"]
+}
