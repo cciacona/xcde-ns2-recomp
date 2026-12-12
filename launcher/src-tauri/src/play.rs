@@ -411,6 +411,7 @@ pub fn start(app: &AppHandle, p: &crate::setup::Paths, launcher_dir: &Path, mini
         return Err("The game is already running.".into());
     }
     let (mut cmd, runner) = build_command(p, launcher_dir, runner_setting)?;
+    let package = p.package.is_some();
     let app2 = app.clone();
     let dir = p.game_dir.clone();
     set_status(app, Status { state: "running".into(), message: "Starting xcde.exe...".into(), ..Default::default() });

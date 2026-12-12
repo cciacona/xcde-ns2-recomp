@@ -1082,8 +1082,8 @@ NXTEST(romfs_mods_aoc_overlay_and_option_layers) {
     o.check_layout(dirs.size(), files.size());
 }
 
-TEST(romfs_bdat_json_delta_patches_stack_and_override) {
-    TempDir t("bdat_patch");
+NXTEST(romfs_bdat_json_delta_patches_stack_and_override) {
+    TempTree t;
     const auto base_rom = t.root / "base" / "romfs";
     const auto aoc_rom = t.root / "dlc" / "0100ff500e34b001" / "romfs";
     const auto mods = t.root / "mods";
@@ -1198,8 +1198,8 @@ TEST(romfs_bdat_json_delta_patches_stack_and_override) {
     check_bdat(aoc_img, 777, 3);
 }
 
-TEST(romfs_xcde_gfx_ini_and_scene_conf_patching) {
-    TempDir t("xcde_gfx");
+NXTEST(romfs_xcde_gfx_ini_and_scene_conf_patching) {
+    TempTree t;
     const auto aoc_rom = t.root / "dlc" / "0100ff500e34b001" / "romfs";
     std::error_code ec;
     std::filesystem::create_directories(aoc_rom / "monolib" / "shader", ec);
